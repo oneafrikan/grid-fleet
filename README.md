@@ -164,7 +164,11 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
   - Saves the original command in the grid-fleet config as `statusline_original`.
   - With no statusLine configured, it shows a tap with no original command and still asks.
   - It is the only code path that writes `settings.json`. No other command touches it.
-- `--uninstall`: unloads and removes the timer files grid-fleet created and restores `statusLine.command` from `statusline_original`. TTY and `y` required. It leaves `interval_s`, `hub` and `account` in the config.
+- `--uninstall`: unloads and removes the timer files grid-fleet created and restores `statusLine.command`. TTY and `y` required. It leaves `interval_s`, `hub` and `account` in the config.
+  - The original command comes from the tap wrapper in that `settings.json`, not from `statusline_original` (one slot shared by every Claude directory using the config). If the two differ, the plan says so and the wrapper's is used.
+  - A wrapper with no original command means the `statusLine` entry is removed (refused if it has keys other than `type` and `command`). If `statusline_original` is `""`, an empty command is restored instead.
+  - A statusLine that is not wrapped is left alone. An unreadable or invalid settings file, or a wrapper whose tail after `tap --` is neither empty nor `/bin/sh -c '<command>'`, is refused: statusLine unchanged, exit 1.
+  - A restore writes a backup first, and sets `statusline_original` to null if it held the restored original.
 - `--statusline --uninstall`: restores only the statusLine.
 - Exit codes: 0 ok or plan printed, 1 refused or failed, 2 bad usage (such as an invalid interval).
 

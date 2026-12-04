@@ -34,7 +34,7 @@ Status: change `fleet-tracer-bullet` is archived (`openspec/changes/archive/2026
 ## OpenSpec workflow
 
 - Specs live in `openspec/`. Current truth is `openspec/specs/<capability>/spec.md` (five capabilities, created by archiving `fleet-tracer-bullet`). Read the relevant spec before coding.
-- No change is in flight. `fleet-tracer-bullet` is archived under `openspec/changes/archive/2026-11-05-fleet-tracer-bullet/` (history only: do not work in it). New work starts a new change (`openspec new change <name>`, or `/openspec-propose`); stop for human review before implementing.
+- In flight: `warn-missing-statusline-tap` (`openspec/changes/warn-missing-statusline-tap/`) is proposed and reviewed, not yet implemented. `fleet-tracer-bullet` is archived under `openspec/changes/archive/2026-11-05-fleet-tracer-bullet/` (history only: do not work in it). Other new work starts a new change (`openspec new change <name>`, or `/openspec-propose`); stop for human review before implementing.
 - Do not edit current truth: `openspec/specs/` changes only via archive. Spec changes go in the new change's deltas.
 - If implementation proves the spec wrong, update the delta; never diverge silently.
 - Do not re-decide anything marked `Decided:` in `design.md`.
