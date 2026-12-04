@@ -81,6 +81,66 @@ class TestCommandHasTap(unittest.TestCase):
         ):
             self.assertFalse(tapwatch.command_has_tap(command), command[:200])
 
+    def test_operators_and_redirects_glued_to_the_call(self):
+        bare = install.tap_command(PY, SCRIPT, None)
+        for command in (
+                bare + "; true", bare + ";true", bare + "|y", bare + ">/dev/null",
+                bare + "<in", bare + "&&true", bare + "||true", bare + "&",
+                "(" + bare + ")", "( " + bare + ")", "x;grid-fleet tap --", "x|grid-fleet tap --",
+                "x&&grid-fleet tap --", "(grid-fleet tap --)", "x\ngrid-fleet tap --",
+                "input=$(grid-fleet tap --)", "echo \"$(grid-fleet tap --)\"",
+                "x=`grid-fleet tap --`", "echo \"`grid-fleet tap --`\"",
+                PY + " " + SCRIPT + " tap \\\n--",  # a line continuation
+                "sh -c " + shlex.quote("x;grid-fleet tap --;y"),
+        ):
+            self.assertTrue(tapwatch.command_has_tap(command), command)
+
+    def test_an_operator_or_newline_inside_the_call_breaks_it(self):
+        for command in ("grid-fleet tap;--", "grid-fleet;tap --", "grid-fleet tap\n--",
+                        "grid-fleet | tap --", "grid-fleet tap --2>/dev/null",
+                        "grid-fleet tap '--;'"):
+            self.assertFalse(tapwatch.command_has_tap(command), command)
+
+    def test_text_after_a_shell_comment_does_not_count(self):
+        bare = install.tap_command(PY, SCRIPT, None)
+        for command in (
+                "other-hook # /x/grid-fleet tap --", "# " + bare, "other-hook\t#" + bare,
+                "x;# " + bare, "x|#" + bare, "(x)#" + bare, "x\n# " + bare,
+                "sh -c " + shlex.quote("other-hook # " + bare),  # at each quoting level
+                chained("other-hook # " + bare, 2),
+                "other-hook # " + shlex.quote(bare),
+        ):
+            self.assertFalse(tapwatch.command_has_tap(command), command)
+
+    def test_a_hash_that_starts_no_comment_does_not_cut(self):
+        bare = install.tap_command(PY, SCRIPT, None)
+        for command in (
+                "hook --tag=a#1 " + bare, "hook a#; " + bare, "echo $#; " + bare,
+                "echo ${v#x}; " + bare, "echo '#' ; " + bare, "echo \"a # b\"; " + bare,
+                "echo \\#; " + bare, "x ''# ; " + bare,
+                "# a comment that doesn't close its quote\n" + bare,  # ends at the newline
+                bare + " # it's the tap",
+        ):
+            self.assertTrue(tapwatch.command_has_tap(command), command)
+
+    def test_the_check_is_textual_so_mentions_still_count(self):
+        # Accepted (design.md R3): nothing is executed, so these cannot be told apart.
+        bare = install.tap_command(PY, SCRIPT, None)
+        for command in ("echo " + bare, "false || " + bare,
+                        "synth-notify " + shlex.quote("please run grid-fleet tap -- again")):
+            self.assertTrue(tapwatch.command_has_tap(command), command)
+
+    def test_quoting_that_does_not_close_cannot_be_split(self):
+        for command in ("grid-fleet tap -- 'x", "grid-fleet tap -- \"x", "grid-fleet tap -- x\\",
+                        "grid-fleet tap -- \"x\\\""):
+            self.assertFalse(tapwatch.command_has_tap(command), command)
+
+    def test_double_quote_escapes_follow_the_shell(self):
+        inner = "sh -c \"a \\\"b\\\" \\$HOME; /x/grid-fleet tap --\""
+        self.assertTrue(tapwatch.command_has_tap(inner))
+        # A backslash before an ordinary character stays (it is not an escape there).
+        self.assertEqual(tapwatch._tokens("\"a\\b\" 'c\\d' e\\f"), ["a\\b", "c\\d", "ef"])
+
     def test_an_unsplittable_inner_word_does_not_hide_a_later_one(self):
         command = "synth-hud \"it's broken grid-fleet\" " + shlex.quote(WRAPPER)
         self.assertTrue(tapwatch.command_has_tap(command))

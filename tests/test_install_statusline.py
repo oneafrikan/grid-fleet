@@ -1197,6 +1197,33 @@ class TestRecordOnInstall(TapRecordCase):
         self.assertEqual(self.tap_warnings(claude_dir=other), [])
         self.assertEqual(self.record().paths, [self.settings])
 
+    def test_text_glued_after_the_installed_call_is_not_missing_or_wrapped_again(self):
+        # Release gate: install where there is no statusLine, then another tool appends.
+        self.write_settings({"zeta": 1})
+        self.assertEqual(self.sl()[0], 0)
+        wrapper = self.settings_json()["statusLine"]["command"]
+        self.assertEqual(wrapper, install.tap_command(PY, SCRIPT, None))
+        for command in (wrapper + "; true", wrapper + "|y", wrapper + ">/dev/null",
+                        wrapper + "&&true", "(" + wrapper + ")", "x;grid-fleet tap --"):
+            with self.subTest(command=command):
+                before = self.set_command(command)
+                backups = self.backups()
+                self.assertEqual(self.tap_warnings(), [])
+                rc, out, _ = self.sl(tty=False)
+                self.assertEqual(rc, 0)
+                self.assertIn("already wrapped", out)
+                self.assertEqual(_readb(self.settings), before)
+                self.assertEqual(self.backups(), backups)
+
+    def test_a_commented_out_tap_is_missing_and_gets_wrapped(self):
+        command = "other-hook # " + install.tap_command(PY, SCRIPT, ORIGINAL)
+        self.set_command(command)
+        tapwatch.add(self.state, self.settings)
+        self.assertEqual(self.tap_warnings(), [MISSING_WARNING])
+        self.assertEqual(self.sl()[0], 0)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(self.wrapped_words()[-1], command)
+
     def test_installed_directory_is_checked_without_the_variable_that_selected_it(self):
         self.install_then_lose_the_tap()
         elsewhere = os.path.join(self.work, "timer-default-claude")

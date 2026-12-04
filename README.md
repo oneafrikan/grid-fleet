@@ -191,7 +191,7 @@ Limits capture:
 Another tool can replace `statusLine.command`, and limits capture then stops without any sign. `collect` checks for that.
 
 - What is watched: the settings files listed in `statusline-taps.json` in the state dir (local only, mode 0600). Each is checked wherever it is, whatever Claude directory the timer's environment points at.
-- The tap counts as present when `grid-fleet tap --` is written in `statusLine.command`, at the start or inline (quoted up to three levels deep).
+- The tap counts as present when `grid-fleet tap --` is written in `statusLine.command`, at the start or inline (quoted up to three levels deep). Shell operators and redirects may touch it (`tap --;true`). Text after a shell `#` comment does not count.
 - If it is gone from any watched file (or the file or its `statusLine` is gone), the snapshot gets the warning `statusLine tap missing`, and the hub view shows that line under the host's row. Stale hosts show nothing.
 - If a watched file cannot be checked (invalid JSON, unreadable, not a regular file, over 1 MiB, or a command over 64 KiB that mentions `grid-fleet`), the warning is `statusLine tap check failed`. It is in the snapshot only; the view does not show it.
 - Nothing is repaired for you. To put the tap back, run `grid-fleet install --statusline`. To stop watching, run `grid-fleet install --statusline --uninstall` and confirm. For a non-default Claude directory, set `CLAUDE_CONFIG_DIR` (or `GRID_FLEET_CLAUDE_DIR`) for that command; the record file lists the watched paths.
@@ -201,7 +201,11 @@ False positives:
 - A wrapper script, file or variable that calls the tap indirectly is not followed, so it warns although limits still flow. The way out is to stop watching. That host's file is then unwatched until the tap is visible in `settings.json` again. Do not re-run `install --statusline` there: the tap would run twice.
 - Removing the tap by hand warns too. Stop watching to clear it.
 
-Not detected: a tap that is written in the command but broken (for example it points at a moved or deleted clone), and project-level, local or managed settings files that override the user-level `statusLine`.
+Not detected:
+
+- A tap that is written in the command but broken (for example it points at a moved or deleted clone).
+- A tap that is only mentioned and never runs, for example after `echo` or `||`, or inside a quoted message. The check reads the text and runs nothing.
+- Project-level, local or managed settings files that override the user-level `statusLine`.
 
 When watching starts:
 

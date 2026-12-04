@@ -28,7 +28,7 @@ API:
 import collections
 import json
 import os
-import shlex
+import re
 import stat
 
 from grid_fleet.sources_claude import atomic_write_json
@@ -48,13 +48,26 @@ PRESENT, MISSING, FAILED = "present", "missing", "failed"
 # must be cheap whatever it holds. Real files are a few KiB.
 MAX_SETTINGS_BYTES = 1024 * 1024
 MAX_RECORD_BYTES = 64 * 1024
-# shlex is pure Python and slows down badly on a huge single word, so a longer command is
-# not split: it is reported as "check failed", never guessed at.
+# Splitting is repeated at every level of quoting, so its input is bounded too. A longer
+# command is not split: it is reported as "check failed", never guessed at.
 MAX_COMMAND_CHARS = 64 * 1024
 # How many levels of quoting are opened looking for the call (the command itself is one).
 MAX_DEPTH = 4
 
 _SCRIPT_NAME = "grid-fleet"
+
+# One piece of a shell command line (see _tokens). The double-quote branch is written
+# "unrolled" so that a missing closing quote fails in linear time.
+_TOKEN = re.compile(
+    r"(?P<blank>[ \t\r]+)"
+    r"|(?P<operator>[;&|()<>`\n]+)"  # a backquote starts or ends a command too
+    r"|(?P<single>'[^']*')"
+    r'|(?P<double>"[^"\\]*(?:\\.[^"\\]*)*")'
+    r"|(?P<escape>\\.)"
+    r"|(?P<plain>[^ \t\r\n;&|()<>`'\"\\]+)",
+    re.DOTALL)
+# Inside double quotes a backslash escapes only these; before anything else it stays.
+_DOUBLE_ESCAPE = re.compile(r'\\([$`"\\\n])')
 
 # Record states. ABSENT is the only one that allows inferring an earlier install.
 ABSENT, UNUSABLE, OK = "absent", "unusable", "ok"
@@ -98,10 +111,57 @@ def _load_json(path: str, limit: int, **hooks) -> object:
 # --- presence --------------------------------------------------------------------
 
 
+def _tokens(command: str) -> list:
+    """`command` as a shell would cut it: words with their quoting removed, and each run of
+    operator characters (or newlines) as a token of its own, so that `tap --;true` still
+    holds the word `--` and nothing matches across a command boundary. Comments are
+    dropped. Raises ValueError for an unterminated quote or a trailing backslash.
+
+    Hand-written because shlex either glues operators to words (split) or also treats a
+    `#` in the middle of a word as a comment. Nothing is expanded or executed.
+    """
+    tokens = []
+    word = None  # parts of the word being built; None between words
+    pos = 0
+    while pos < len(command):
+        # `#` starts a comment only where a word would start; it runs to the end of line.
+        if word is None and command[pos] == "#":
+            end = command.find("\n", pos)
+            pos = len(command) if end < 0 else end
+            continue
+        match = _TOKEN.match(command, pos)
+        if match is None:
+            raise ValueError("unterminated quote or escape")
+        pos = match.end()
+        kind, text = match.lastgroup, match.group()
+        if text == "\\\n":  # line continuation: as if it were not there
+            continue
+        if kind in ("blank", "operator"):
+            if word is not None:
+                tokens.append("".join(word))
+                word = None
+            if kind == "operator":
+                tokens.append(text)
+            continue
+        if kind == "single":
+            text = text[1:-1]
+        elif kind == "double":
+            text = _DOUBLE_ESCAPE.sub(lambda m: "" if m.group(1) == "\n" else m.group(1),
+                                      text[1:-1])
+        elif kind == "escape":
+            text = text[1:]
+        if word is None:
+            word = []
+        word.append(text)
+    if word is not None:
+        tokens.append("".join(word))
+    return tokens
+
+
 def _scan(command: str, depth: int) -> bool:
     try:
-        words = shlex.split(command)
-    except ValueError:  # unbalanced quote or trailing backslash: cannot be split
+        words = _tokens(command)
+    except ValueError:  # cannot be split
         return False
     for i, word in enumerate(words):
         if os.path.basename(word) == _SCRIPT_NAME and words[i + 1:i + 3] == ["tap", "--"]:
@@ -119,6 +179,8 @@ def command_has_tap(command: str) -> bool:
 
     Looser than install's recogniser (wrapper at the head only), which stays the only thing
     that may rewrite or restore a command. Scripts, files and variables are not followed.
+    The check is textual: comments are ignored, but a call that is only mentioned (after
+    `echo`, after `||`, in a quoted message) counts all the same.
     Over-long commands answer False here; probe() reports those as FAILED.
     """
     # Cheap test first: without the name there is nothing to find, however long it is.

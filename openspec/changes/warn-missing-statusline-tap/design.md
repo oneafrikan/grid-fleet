@@ -76,7 +76,7 @@ Decided:
 - Lives in a new module (for example `grid_fleet/tapwatch.py`) that does not import `install`. The tap's import set is unchanged.
 
 Implementation bounds, added while building R4 and not yet reviewed by the maintainer:
-- A settings file over 1 MiB, a record over 64 KiB, and a command over 64 KiB that mentions `grid-fleet` are not parsed: "check failed" (record: unusable). `shlex` slows down badly on huge words.
+- A settings file over 1 MiB, a record over 64 KiB, and a command over 64 KiB that mentions `grid-fleet` are not parsed: "check failed" (record: unusable). The command is split again at every level of quoting, so its size is bounded.
 - Numbers in the settings file are skipped, not converted: a megabyte of digits takes seconds to convert.
 - Quoted words are opened to 3 levels below the command itself (R3's fixed depth).
 
@@ -130,6 +130,14 @@ Decided: accepted, documented as a limitation. With several Claude directories, 
 Decided: if `install` (including uninstall) cannot write the record, it prints a fixed error without paths beyond what install already prints, exits non-zero and leaves any statusLine change already made in place.
 - Applies on the no-terminal already-wrapped path too.
 - Differs from `collect`, where a record write failure never fails the run.
+
+### R12. The command is cut into words the way a shell cuts it
+
+Added from release-gate findings; refines how R3 splits, not what it looks for. Not yet reviewed by the maintainer.
+- Operators, redirects, parentheses, backquotes and newlines end a word even with no white space around them. Without this, `tap --;true` read as missing and install offered to wrap it a second time.
+- Text after an unquoted `#` at the start of a word is a comment and does not count, at every level of quoting. A `#` inside a word is ordinary text.
+- `shlex` does neither of these both correctly, so `tapwatch` has its own small splitter. Nothing is expanded or executed.
+- The check stays textual: a call that is only mentioned (after `echo` or `||`, in a quoted message) still counts, so a tap lost that way is not reported.
 
 ## Risks / Trade-offs
 
