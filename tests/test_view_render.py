@@ -950,11 +950,82 @@ class TestTapMissingLine(RenderCase):
             self.assertTrue(any(t.strip("│ ").startswith("total") for t in texts))
             self.assertIn("12 of 12 hosts fresh", out)
 
-    def test_the_extra_rows_push_hosts_out(self):
+    def test_the_in_cache_line_gives_way_before_a_host_does(self):
         for i in range(4):  # four plain hosts just fit at height 20 (see TestSizes)
             self.put_warned("host%d" % i)
-        out = "\n".join(self.text(width=80, height=20))
+        texts = self.text(width=80, height=20)
+        out = "\n".join(texts)
+        self.assertNotIn("more hosts not shown", out)
+        self.assertNotIn("in+cache", out)
+        for i in range(4):
+            at = texts.index(self.row(texts, "host%d" % i))
+            self.assertIn(self.WARNING, texts[at + 1])
+
+    def test_only_warned_hosts_give_up_the_in_cache_line(self):
+        self.put_warned("alpha")
+        self.put("beta")
+        self.put("gamma")
+        self.put("delta")
+        self.put("epsilon")
+        texts = self.text(width=80, height=20)  # eleven rows wanted, ten free
+        self.assertNotIn("more hosts not shown", "\n".join(texts))
+        self.assertEqual(sum("in+cache" in t for t in texts), 4)
+        (at,) = self.lines_with_warning(texts)
+        self.assertEqual(at, texts.index(self.row(texts, "alpha")) + 1)
+
+    def test_the_extra_rows_push_hosts_out_when_there_is_nothing_to_give_up(self):
+        for i in range(8):
+            self.put_warned("host%d" % i, tokens=NULL)
+        texts = self.text(width=80, height=20)
+        out = "\n".join(texts)
         self.assertIn("more hosts not shown", out)
+        shown = sum("host%d " % i in out for i in range(8))
+        self.assertEqual(len(self.lines_with_warning(texts)), shown)
+
+    def put_two_accounts(self, warned, **kw):
+        for i, host in enumerate(("alpha", "beta")):
+            self.put(host, warnings=[self.WARNING] if warned else [],
+                     account="acct-%d" % i,
+                     limits=syn.make_limits(NOW - 120,
+                                            five_hour=syn.limit_window(42.0, NOW + 3600)), **kw)
+
+    def test_two_warned_accounts_at_the_floor_still_show_a_host(self):
+        # Release gate: 60x16, two account blocks, both hosts warned showed no host row and
+        # drew the subagent panel under the truncated table.
+        for kw in ({}, {"tokens": NULL}):
+            for ascii_mode in (False, True):
+                with self.subTest(ascii=ascii_mode, **kw):
+                    self.put_two_accounts(warned=True, **kw)
+                    texts = self.text(width=60, height=16, ascii_mode=ascii_mode)
+                    out = "\n".join(texts)
+                    self.assertEqual(len(texts), 16)
+                    at = texts.index(self.row(texts, "alpha"))
+                    self.assertIn(self.WARNING, texts[at + 1])
+                    self.assertIn("1 more hosts not shown", out)
+                    self.assertNotIn("SUBAGENTS", out)
+
+    def test_never_fewer_hosts_than_without_warnings_and_no_panel_when_truncated(self):
+        names = ["host%d" % i for i in range(6)]
+        for accounts in (0, 1, 2, 3):
+            for height in range(16, 34):
+                shown = {}
+                for warned in (False, True):
+                    for i, name in enumerate(names):
+                        kw = {}
+                        if i < accounts:
+                            kw = {"account": "acct-%d" % i, "limits": syn.make_limits(
+                                NOW - 120, five_hour=syn.limit_window(42.0, NOW + 3600))}
+                        self.put(name, warnings=[self.WARNING] if warned else [], **kw)
+                    texts = self.text(width=60, height=height)
+                    out = "\n".join(texts)
+                    shown[warned] = sum(name + " " in out for name in names)
+                    if "more hosts not shown" in out:
+                        self.assertNotIn("SUBAGENTS", out, (accounts, height, warned))
+                    if warned:
+                        self.assertEqual(len(self.lines_with_warning(texts)), shown[warned])
+                with self.subTest(accounts=accounts, height=height):
+                    self.assertGreaterEqual(shown[True], shown[False])
+                    self.assertGreaterEqual(shown[True], 1)
 
 
 class TestReadOnlyNoNetwork(RenderCase):

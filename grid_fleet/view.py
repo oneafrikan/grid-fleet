@@ -622,6 +622,12 @@ def render(state: hub.HubState, width: int, height: int, ascii_mode: bool = Fals
     # Host blocks, truncated to the rows that fit; the total row and footer always stay.
     blocks = [_host_lines(h, hw, age_w, g, lay, show_idle) for h in state.hosts]
     avail = height - FIXED_LINES - len(limit_rows)
+    if sum(map(len, blocks)) > avail:
+        # Short of rows: a warned host gives up its muted in+cache line (keeping first and
+        # last: figures and warning) so the warning does not cost a host its place. No
+        # block is then taller than two rows, which also guarantees one host at the floor
+        # and leaves a truncated table too little room for the panel below.
+        blocks = [b[:1] + b[-1:] if h.tap_missing else b for h, b in zip(state.hosts, blocks)]
     body = []  # type: List[List[Span]]
     if not blocks:
         body.append([(" ", PLAIN), ("no snapshots in the inbox yet", DIM)])

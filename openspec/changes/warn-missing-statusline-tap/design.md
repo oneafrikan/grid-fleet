@@ -139,6 +139,13 @@ Added from release-gate findings; refines how R3 splits, not what it looks for. 
 - `shlex` does neither of these both correctly, so `tapwatch` has its own small splitter. Nothing is expanded or executed.
 - The check stays textual: a call that is only mentioned (after `echo` or `||`, in a quoted message) still counts, so a tap lost that way is not reported.
 
+### R13. Short of rows, the in+cache line gives way
+
+Added from a release-gate finding; adjusts the row cost in R6. Not yet reviewed by the maintainer.
+- When the hosts table would be truncated, each affected host drops its muted in+cache line. Figures and warning stay together.
+- Without this, 60x16 with two accounts and both hosts warned showed no host row at all, and drew the subagent panel under the truncated table.
+- A host with token figures then costs no more rows than before the warning. One without an in+cache line has nothing to give up and still costs one more.
+
 ## Risks / Trade-offs
 
 - [Indirect wrapper warns forever] -> documented "stop watching" command (R3).
