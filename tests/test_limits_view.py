@@ -340,8 +340,39 @@ class TestStripText(LimitsCase):
         self.assertIn("unknown", self.row("5h", texts))
         self.assertIn("unknown", self.row("7d", texts))
 
+    # -- tail text of a window without a percentage -------------------------------------------
+
+    def test_absent_window_beside_a_live_one_says_not_reported(self):
+        # Either window can be the missing one; the percentage column still says `unknown`.
+        for present, absent, lim in (
+                ("7d", "5h", make_limits(NOW - 60, None, limit_window(18.0, SEVEN_RESET))),
+                ("5h", "7d", make_limits(NOW - 60, limit_window(42.0, FIVE_RESET)))):
+            self.put("alpha", limits=lim)
+            texts = self.text()
+            self.assertRegex(self.row(absent, texts), r"unknown +not reported$")
+            self.assertNotIn("no data", self.row(absent, texts))
+            self.assertNotIn("not reported", self.row(present, texts))
+
+    def test_absent_window_beside_an_expired_one_says_not_reported(self):
+        # An expired window still proves there was a capture.
+        self.put("alpha", limits=make_limits(NOW - 60, None, limit_window(18.0, NOW - 1)))
+        texts = self.text()
+        self.assertRegex(self.row("5h", texts), r"unknown +not reported$")
+        self.assertRegex(self.row("7d", texts), r"unknown +window reset$")
+
+    def test_account_without_a_capture_still_says_no_data(self):
+        # The neighbouring account's capture must not leak into this block.
+        self.put("alpha", account="team-a",
+                 limits=make_limits(NOW - 60, None, limit_window(18.0, SEVEN_RESET)))
+        self.put("beta", account="team-b", limits=NULL)
+        texts = self.text()
+        for label in ("5h", "7d"):
+            self.assertRegex(self.row(label, texts, 1), r"unknown +no data$")
+        self.assertRegex(self.row("5h", texts, 0), r"unknown +not reported$")
+
     def test_empty_inbox_still_draws_the_strip(self):
         texts = self.text()
+        self.assertIn("no data", self.row("5h", texts))
         self.assertTrue(any("LIMITS" in t for t in texts))
         self.assertIn("unknown", self.row("5h", texts))
         self.assertFalse(any("account" in t for t in texts))  # nothing names an account

@@ -388,13 +388,16 @@ def _clock(resets_at: int, now: int) -> str:
     return hhmm if resets_at - now < 86400 else "%s %s" % (_WEEKDAYS[t.tm_wday], hhmm)
 
 
-def _limit_tails(w: hub.LimitWindow, now: int) -> List[str]:
+def _limit_tails(w: hub.LimitWindow, now: int, captured: bool) -> List[str]:
     """Candidate tail texts for a window, most detailed first; the renderer takes the first
-    that leaves room for a bar. Every known window always keeps `as of <age> ago`."""
+    that leaves room for a bar. Every known window always keeps `as of <age> ago`.
+    `captured`: some window of this account came from a snapshot (live or expired)."""
     if w.pct is None:
         if w.expired:
             return ["window reset"]  # says why it is unknown; the stored % no longer applies
-        return ["no data"]
+        # A missing window beside a captured one was left out by the source (it may send only
+        # one of the two); `no data` there would read like a broken tool.
+        return ["not reported" if captured else "no data"]
     asof = "as of %s ago" % fmt_age(w.age_s or 0)
     left = fmt_age(max(0, (w.resets_at or 0) - now))
     out = []
@@ -406,12 +409,13 @@ def _limit_tails(w: hub.LimitWindow, now: int) -> List[str]:
     return out
 
 
-def _limit_row(label: str, w: hub.LimitWindow, now: int, inner: int, g: _Glyphs) -> List[Span]:
+def _limit_row(label: str, w: hub.LimitWindow, now: int, inner: int, g: _Glyphs,
+               captured: bool) -> List[Span]:
     prefix = " %s  " % label
     pct_text = "unknown" if w.pct is None else "%d%%" % int(round(w.pct))
     # 1 = gap between bar and pct, 2 = gap between pct and tail.
     room = inner - len(prefix) - 1 - W_PCT - 2
-    tails = _limit_tails(w, now)
+    tails = _limit_tails(w, now, captured)
     tail = tails[-1]
     for cand in tails:  # first candidate that still leaves a usable bar
         if room - len(cand) >= LIMIT_BAR_MIN:
@@ -443,8 +447,10 @@ def _limit_lines(blocks, now: int, inner: int, g: _Glyphs, max_lines: int) -> Li
         if b.account:
             head.append(("  account %s" % b.account, PLAIN))
         rows.append(head)
+        # age_s is set only on a window some snapshot supplied, expired ones included.
+        captured = any(getattr(b, attr).age_s is not None for _, attr in LIMIT_LABELS)
         for label, attr in LIMIT_LABELS:
-            rows.append(_limit_row(label, getattr(b, attr), now, inner, g))
+            rows.append(_limit_row(label, getattr(b, attr), now, inner, g, captured))
     if show < len(blocks):
         rows.append([(" ", PLAIN), ("%s %d more accounts not shown" % (g.ell, len(blocks) - show), DIM)])
     return rows
