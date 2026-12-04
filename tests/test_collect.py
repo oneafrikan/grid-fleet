@@ -309,6 +309,13 @@ class TestVersion(CollectBase):
     def test_tested_version_has_no_warning(self):
         self.assertEqual(self.collect()["warnings"], [])
 
+    def test_newest_verified_version_has_no_warning(self):
+        # 2.1.336: layout and `claude agents --json` verified (docs/spikes.md).
+        self.tree.set_version("2.1.336 (Claude Code)")
+        snap = self.collect()
+        self.assertEqual(snap["agent_version"], "2.1.336")
+        self.assertEqual(snap["warnings"], [])
+
 
 class TestTokenTotals(CollectBase):
     def setUp(self):

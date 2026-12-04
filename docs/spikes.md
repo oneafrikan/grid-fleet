@@ -378,3 +378,43 @@ hostnames, paths or payload content beyond the limits fields below.
 - 2.2 a real `waiting` row: DROPPED (maintainer, 2026-11-05), current evidence is enough. Not verified.
 - Claude Code version observed on the laptop: 2.1.318. Recorded in the tested list with 2.1.304, 2.1.305
   and 2.1.311 (9.4, done); the change is archived.
+
+## Verification of Claude Code 2.1.336 (2026-12-04)
+
+One Linux host, real Claude directory, read-only. Throwaway scripts, not in the repo. Field names,
+types and counts only.
+
+`claude agents --json` (CLI 2.1.336):
+
+- Exit 0, 0.10 s, a JSON list of 6 rows.
+- Every row: `kind` (str), `status` (str), `pid` (int), plus `cwd`, `name`, `sessionId` (str) and
+  `startedAt` (int). All 6 were `interactive` with a live pid: 4 `idle`, 2 `busy`.
+- Not seen: a `waiting` row (still unverified, see 2.2) or a `background` row.
+
+Transcripts with lines whose `version` is 2.1.336 (6 files: 2 main, 4 subagent; 101 assistant usage
+lines at the time of the check):
+
+- Paths are `<project>/<session>.jsonl` and `<project>/<session>/subagents/agent-<id>.jsonl`. No
+  other `.jsonl` shape among all 56 files modified in the last 8 days (any version).
+- Only `assistant` lines carried `message.usage`. All had a string `message.id` and a
+  `...T..:..:...sssZ` timestamp. The four token counts the collector reads were all ints.
+- The set of `usage` key names equals that of every other version with usage lines on this host,
+  including the already tested 2.1.318.
+- All 4 subagent transcripts had an `agent-<id>.meta.json` with a string `agentType`.
+- 0 unparseable lines.
+- Duplicate rule (2.3): rule (b) equals rule (c) in all 6 files (output tokens: every line 123,878;
+  rule (b) 46,352; rule (c) 46,352). The sample is much smaller than in 2.3: the two main sessions
+  were about 1.0 MB and 0.7 MB.
+
+Collector run on the same corpus (throwaway state dir, no push):
+
+- Cold 0.48 s, warm 0.14 s, exit 0, `warnings` empty, sessions and tokens both populated.
+- `tokens.last_7d` (all four fields) equals an independent rule (c) recount of the same consumed bytes.
+
+Verdict:
+
+- PASS. 2.1.336 added to the tested list.
+- Not repeated: the `CLAUDE_CONFIG_DIR` relocation sub-check (needs a new session). Not checked: macOS.
+- statusLine observation (reported by the requester of this check, not re-captured during it): a payload
+  on 2.1.336 carried `rate_limits.seven_day` and no `five_hour`. Same as 7.2; the statusLine docs say
+  each window may be independently absent.
