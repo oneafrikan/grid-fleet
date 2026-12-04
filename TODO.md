@@ -22,12 +22,11 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [x] 4.5 done 2026-11-05: the maintainer reviewed the hub view in a real terminal (6 of 6 hosts, limits strip, sparkline, leaderboard); colours and resize behaviour fine as is
 - [x] 9.3 public-readiness gate passed 2026-11-05: grep of the tracked tree and of every added line in the full git history found no machine names, hostnames, usernames, emails or home paths (benign hits only, see `tasks.md`); security review GO; repo flipped public
 - [x] 9.2 the-grid pointer (done 2026-11-05: pushed to the-grid main as 8028bb6, README `## Docs` section)
-- [x] Push retry merged (`2cc9a52`): `push` retries transient ssh transport failures within one tick (up to 3 attempts, 5 s then 15 s apart; only ssh exit 255 or the 60 s backstop timeout; see README). Independent QA of the retry is in progress.
+- [x] Push retry merged (`2cc9a52`): `push` retries transient ssh transport failures within one tick (up to 3 attempts, 5 s then 15 s apart; only ssh exit 255 or the 60 s backstop timeout; see README). Its QA findings are follow-ups 40-43.
 - [x] Hub tunnel fixed 2026-11-05 (maintainer, on the hub: `protocol: http2` in the tunnel config, then a service restart). About 1 in 4 spoke connections had been failing; afterwards 12 of 12 test connections succeeded and all six hosts were fresh. Infrastructure, not a grid-fleet bug; record in `docs/spikes.md`.
 - [x] 9.4 done 2026-11-05: `openspec archive fleet-tracer-bullet` ran; the five specs are now in `openspec/specs/` and the change is under `openspec/changes/archive/2026-11-05-fleet-tracer-bullet/`. The tested list holds 2.1.304, 2.1.305, 2.1.311 and 2.1.318.
 - [ ] 8.1 PARKED (maintainer, 2026-11-05): timers across sleep and reboot; the maintainer will run it when they next travel with a laptop and report back. Left unticked in the archived `tasks.md`.
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
-- [ ] Gates pending: QA of the push retry (in progress)
 - [x] Change `warn-missing-statusline-tap` (archived 2026-12-04, maintainer sign-off; follow-ups 53, 55 and 56 left for later): groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`. 6.1 security review done (round 2: PASS, no Critical/High/Medium). 6.2 real-machine check done 2026-12-04, run by Claude (the main session) at the maintainer's explicit request although marked HUMAN (see `docs/spikes.md`). Follow-up 50, which blocked the archive, is fixed together with 49. First review of that fix at `a6c1948`: QA BLOCK, security PASS with two Lows. After the fix round: QA PASS and security PASS at `853fb55`; 901 tests OK (1 skipped) on Linux and on macOS Python 3.9.6 (QA's runs).
 - [x] Change `keep-highest-limit-figure` (merged and archived 2026-12-04): a stale lower limits figure no longer replaces a higher one for the same reset time, on one host (tap) or across hosts (hub). Decisions R1-R10 in its `design.md`. Independent QA PASS: 952 tests OK (1 skipped) on Linux and on macOS Python 3.9.6; tap added p95 25.7 ms on macOS, 15.8 ms on Linux (50 ms bound). Real-machine checks done (`docs/spikes.md`); `five_hour` reset times unverified.
 - [x] Change `taller-token-chart` (merged and archived 2026-12-04): the token chart fills the panel height. Independent QA PASS. Looked at in a real terminal by the maintainer.
@@ -42,10 +41,9 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 
 ## Next steps (in order)
 
-1. Land the independent QA verdict on the push retry (in progress), then act on any findings.
-2. PARKED: 8.1 timers across sleep and reboot (runbook below; the maintainer runs it on their next laptop trip and reports back).
-3. Follow-ups 36-43 and similar small known issues are PARKED until they bite; decide follow-up 36 (`GRID_FLEET_CLAUDE_BIN` is not recorded in the timer unit) if it does.
-4. New work starts a new OpenSpec change; `fleet-tracer-bullet` is archived.
+1. PARKED: 8.1 timers across sleep and reboot (runbook below; the maintainer runs it on their next laptop trip and reports back).
+2. Follow-ups 36-43 and similar small known issues are PARKED until they bite; decide follow-up 36 (`GRID_FLEET_CLAUDE_BIN` is not recorded in the timer unit) if it does.
+3. New work starts a new OpenSpec change; `fleet-tracer-bullet` is archived.
 
 Standing rules:
 
@@ -199,7 +197,7 @@ Parked by the maintainer 2026-11-05: to be run on the next laptop trip, result r
 36. `GRID_FLEET_CLAUDE_BIN` is honoured by the install-time `claude` warning but is NOT recorded in the timer unit (only `PATH` is). A user who relies on that variable gets no warning, yet their ticks will not see it. Fix options: record it in the unit, or add a `claude_bin` config key. Found by the installer polish agent.
 
 37. Idea, not decided: surface "push failing" to the person watching. Today a host that fails every push just ages to grey `unknown` on the hub, with the reason only in its local timer log. Options: record the last push result in the snapshot (the hub only sees snapshots that arrived, so a failing host cannot report its own failure; this would show the previous failure on the next success), or a hub-side hint when a host is stale for longer than expected. Motivated by the tunnel incident (`docs/spikes.md`).
-38. Describe only (QA of the push retry is checking this): with retries, the push part of one tick can take up to 200 s (3 x 60 s backstop + 5 s + 15 s). That is under the shortest interval `install` accepts (300 s). `push.py` has no lock or overlap guard of its own; whether launchd and systemd already refuse to start a tick while the previous one runs was not checked here. Act on QA's finding, not on this note. See follow-up 43.
+38. Describe only: with retries, the push part of one tick can take up to 200 s (3 x 60 s backstop + 5 s + 15 s). That is under the shortest interval `install` accepts (300 s). `push.py` has no lock or overlap guard of its own; whether launchd and systemd already refuse to start a tick while the previous one runs was not checked here. See follow-up 43.
 39. The idle column is dropped at <63 cols; no other column-dropping rule exists.
 40. Ctrl-C during a push retry wait prints a traceback (found by QA of the push retry).
 41. A permanent ssh error (for example a bad alias) is now retried, so it costs about 20 s per tick (the 5 s and 15 s waits).
