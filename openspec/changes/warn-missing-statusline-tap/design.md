@@ -150,14 +150,14 @@ Decided: accepted by the maintainer on 2026-12-04. Added from a release-gate fin
 
 Decided: fix the code, not the spec wording (maintainer, 2026-12-04). The strict recogniser also accepted text stuck to the wrapper (`x;<wrapper>`, `<wrapper>>log`) and a commented-out wrapper, and a restore then replaced the whole command.
 
-Implementation, added while fixing (the first version was reviewed by QA and security; the fix round that followed has not been re-reviewed):
+Implementation, added while fixing (QA and security both passed it after one fix round; not separately accepted by the maintainer):
 - The strict recogniser requires one shell command: nothing but words and blanks outside quotes (`tapwatch.is_one_command`, the same cutting pattern as R12). White space around the whole command is ignored. This replaces "wrapper at the head" in R3 and R9.
 - Everything else with a tap in it takes the inline path (R9): no re-wrap, no rewrite, the fixed uninstall text. A wrapper with a command appended by hand moves there from the "NOT restored" refusal, so uninstall now exits 0 and can stop the watch.
 - A wrapper that is one command but has a tail grid-fleet does not write is still refused.
 - The first word (the interpreter's place) is still not checked: a hand-written `<other word> <grid-fleet> tap --` is restored over (TODO follow-up 53).
-- A wrapper that a comment certainly hides is no tap: install offers to wrap it.
+- A wrapper that a comment certainly hides is no tap: install offers to wrap it. Only the first unquoted `#` that opens a word is judged, and judgement stops at an opening parenthesis or a backquote (not at an unmatched `)`). So some commented-out commands still count, such as an interpreter and `#<script> tap --` on two comment lines.
 - The inline path gives no "wrapper script does not exist" warning, so glued forms that used to get it no longer do.
-- Fix round: a command whose second to fourth words are the wrapper's counts as having a tap unless `tapwatch.comment_hides_tap` is certain a comment hides the call. The presence check alone said no for text it cannot cut, where it misreads a `#` (after a carriage return, inside backquotes) and over the R4 bound, and install then offered to wrap a running tap again. This errs towards leaving a command alone.
+- Fix round: a command whose second to fourth words are the wrapper's counts as having a tap unless `tapwatch.comment_hides_tap` is certain a comment hides the call. The presence check alone said no for text it cannot cut, where it misreads a `#` (after a carriage return, inside backquotes) and over the R4 bound, and install then offered to wrap a running tap again. This errs towards leaving a command alone, with one known exception (TODO follow-up 55): a commented-out wrapper followed by a live one the presence check cannot see is offered a wrap.
 - Cost: for a command counted only that way, `collect` still reports missing (or check failed), and the uninstall text's "the next collect resumes watching" is not true (TODO follow-ups 44, 45).
 
 ## Risks / Trade-offs
