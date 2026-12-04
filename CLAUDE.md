@@ -5,6 +5,7 @@
 `grid-fleet`: terminal dashboard (Python, stdlib only) for Claude Code sessions, tokens,
 subagent usage and Max-plan limits across a fleet of machines.
 Status: change `fleet-tracer-bullet` is archived (`openspec/changes/archive/2026-11-05-fleet-tracer-bullet/`); its five specs are now current truth in `openspec/specs/`. Groups 1-9 are done: built, QA'd and verified on real machines (tracer bullet, leaderboard and sparkline, limits strip, idle column, installers; six hosts fresh); security gate GO; the repo is public (9.3, 2026-11-05). `install --apply` also writes `interval_s`, `hub` and `account` to the config, and warns when `claude` is not on the recorded `PATH`. Verified Claude Code versions are in the tested list (`TESTED_VERSIONS`). Open items in the archived `tasks.md`, both unticked on purpose: 8.1 (timers across sleep and reboot) is PARKED until the maintainer next travels with a laptop; 2.2 (a real `waiting` row) is DROPPED (maintainer, 2026-11-05). The 8.1 and 8.5 runbooks are in `TODO.md`.
+Change `warn-missing-statusline-tap`: groups 1-5 are built and covered by the author's own tests (`collect` warns when a recorded statusLine tap is gone, `view` shows it per host, `install` keeps the record). Not done: 6.1 security review and 6.2 HUMAN real-machine check (runbook in `TODO.md`); not archived, not run on the Python 3.9 floor.
 
 ## Hard constraints
 
@@ -16,6 +17,9 @@ Status: change `fleet-tracer-bullet` is archived (`openspec/changes/archive/2026
 - Terminal (curses) only. No HTML, no listening port.
 - Never modify `~/.claude/settings.json` outside the `install` flow, and only after
   showing the exact diff and getting confirmation.
+- `collect` reads settings files only through `grid_fleet/tapwatch.py`: it looks at
+  `statusLine.command` alone and never writes a settings file. Its two warning strings are a
+  wire contract with the hub: never reword them.
 
 ## Hygiene and privacy
 
@@ -34,7 +38,7 @@ Status: change `fleet-tracer-bullet` is archived (`openspec/changes/archive/2026
 ## OpenSpec workflow
 
 - Specs live in `openspec/`. Current truth is `openspec/specs/<capability>/spec.md` (five capabilities, created by archiving `fleet-tracer-bullet`). Read the relevant spec before coding.
-- In flight: `warn-missing-statusline-tap` (`openspec/changes/warn-missing-statusline-tap/`) is proposed and reviewed, not yet implemented. `fleet-tracer-bullet` is archived under `openspec/changes/archive/2026-11-05-fleet-tracer-bullet/` (history only: do not work in it). Other new work starts a new change (`openspec new change <name>`, or `/openspec-propose`); stop for human review before implementing.
+- In flight: `warn-missing-statusline-tap` (`openspec/changes/warn-missing-statusline-tap/`) is implemented (groups 1-5); gates 6.1 and 6.2 are open. `fleet-tracer-bullet` is archived under `openspec/changes/archive/2026-11-05-fleet-tracer-bullet/` (history only: do not work in it). Other new work starts a new change (`openspec new change <name>`, or `/openspec-propose`); stop for human review before implementing.
 - Do not edit current truth: `openspec/specs/` changes only via archive. Spec changes go in the new change's deltas.
 - If implementation proves the spec wrong, update the delta; never diverge silently.
 - Do not re-decide anything marked `Decided:` in `design.md`.

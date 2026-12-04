@@ -28,6 +28,7 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 8.1 PARKED (maintainer, 2026-11-05): timers across sleep and reboot; the maintainer will run it when they next travel with a laptop and report back. Left unticked in the archived `tasks.md`.
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
+- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests, Linux only; not run on 3.9). Open: 6.1 security review, 6.2 HUMAN real-machine check (runbook below), then archive.
 
 ## How to run it
 
@@ -62,6 +63,46 @@ Standing rules:
   - Dropped as not worth doing. It would need a trigger that always prompts, for example a different permission mode.
 
 Done and removed from this list: 9.4 archive (2026-11-05), 2.1 `CLAUDE_CONFIG_DIR` sub-check, 2.8 timing, Group 5 checkpoint, 7.2 real observation and 8.5 (all 2026-11-05), 4.5 colours and resize check, 9.3 public-readiness gate and the public flip (both 2026-11-05).
+
+## 6.2 runbook: missing statusLine tap (HUMAN, `warn-missing-statusline-tap`, open)
+
+Pass: the line is seen on the hub, and is seen to clear. Run after 6.1 is GO and the change is on `main`.
+
+Before you start:
+
+- Pick a spoke with the timer installed and a plain tap: `statusLine.command` starts with `<python> <clone>/bin/grid-fleet tap --`. Do NOT use a machine where the tap is hidden in a wrapper script.
+- Set the paths for this shell (adjust if you use other locations):
+  - `S="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`
+  - `C="${XDG_CONFIG_HOME:-$HOME/.config}/grid-fleet/config.json"`
+  - `D="${XDG_STATE_HOME:-$HOME/.local/state}/grid-fleet"`
+- On macOS use `/usr/bin/python3` for every `bin/grid-fleet` command below.
+- `settings.json` can hold secrets: the backups made here do too. Delete them at the end.
+
+a. Upgrade the clone on the spoke and on the hub (`git -C ~/.grid-fleet pull`). No re-install, new dependency or config change.
+   - First tick after the upgrade writes `$D/statusline-taps.json`. It may warn on any host whose tap is already gone.
+b. Wait one tick (`interval_s`, default 600 s).
+   - `cat "$D/statusline-taps.json"`: lists `$S`.
+   - `grep -c 'statusLine tap' "$D/snapshot.json"`: prints `0`.
+   - Hub, `grid-fleet view`: the host is fresh, with no `statusLine tap missing` line.
+c. Back up both files: `cp -p "$S" "$S.6-2-backup"` and `cp -p "$C" "$C.6-2-backup"`.
+d. Manual edit: open `$S` in an editor and change ONLY the value of `statusLine.command` to `echo tap-test`. Save.
+   - `python3 -m json.tool "$S" > /dev/null && echo valid`: prints `valid`.
+e. Wait one tick. Do not run anything by hand.
+   - `grep -c 'statusLine tap missing' "$D/snapshot.json"`: prints `1`.
+   - Hub: `statusLine tap missing` under this host's row and under no other healthy host.
+   - `$S` still says `echo tap-test`: nothing repaired it.
+f. `bin/grid-fleet install --statusline`: the diff shows before `echo tap-test`, after the tap wrapping it. Type `y`.
+g. Wait one tick.
+   - `grep -c 'statusLine tap' "$D/snapshot.json"`: prints `0`.
+   - Hub: the line is gone.
+h. Restore (step f wrapped the test command, and saved it in the config as `statusline_original`):
+   - `diff "$S.6-2-backup" "$S"`. If `statusLine.command` is the only difference: `cp -p "$S.6-2-backup" "$S"`. If anything else changed meanwhile, copy only the `statusLine.command` value from the backup by hand.
+   - `diff "$C.6-2-backup" "$C"`. If `statusline_original` is the only difference: `cp -p "$C.6-2-backup" "$C"`. Otherwise restore only that key by hand.
+   - `bin/grid-fleet install --statusline`: reports `already wrapped` and asks nothing.
+i. Wait one tick: no `statusLine tap` warning, no line on the hub.
+j. Delete `"$S.6-2-backup"`, `"$C.6-2-backup"` and the `settings.json.grid-fleet-backup-<time>` file step f made.
+
+If anything differs from the expected line: do step h, then record what you saw. Report the result; tick 6.2 in the change's `tasks.md` only if both observations (e and g) happened.
 
 ## 8.5 runbook (HUMAN, done 2026-11-05; kept for onboarding new machines)
 

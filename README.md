@@ -2,7 +2,7 @@
 
 A btop-style terminal dashboard for your Claude Code sessions across all your machines.
 
-**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop).**
+**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop), and the [missing statusLine tap warning](#missing-statusline-tap-warning), which is built and unit-tested but still awaits its security review and a check on a real machine.**
 The specs are in [`openspec/specs/`](openspec/specs/); the original plan is archived in [`openspec/changes/archive/2026-11-05-fleet-tracer-bullet/`](openspec/changes/archive/2026-11-05-fleet-tracer-bullet/).
 
 ## What it is
@@ -42,6 +42,7 @@ Synthetic example (80x24, invented host names and numbers):
 - The hosts table spaces its columns by terminal width: the compact layout above below 100 columns, wider gaps and cells from 100, and wider again from 140.
 - `beta` is stale (its file is older than 2 x its interval) and is left out of the totals, the leaderboard and the sparkline. Its limits are still used: the limits strip shows the newest capture per window per account, whichever host made it, labelled `as of <age> ago`.
 - `gamma` is listed in `view.expected_hosts` but has never reported.
+- A fresh host whose statusLine tap has disappeared gets an extra line, `statusLine tap missing`, under its row (see [Missing statusLine tap warning](#missing-statusline-tap-warning)). It is the only snapshot warning the view shows.
 
 ## Install
 
@@ -159,17 +160,24 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
   - It only overwrites or removes files that carry its generated-file marker, and refuses to touch a symlink or a foreign file at its path.
 - `--statusline`: wraps `statusLine.command` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) with the limits tap.
   - Prints the exact before and after of `statusLine.command` and what else is written.
-  - Needs a TTY and a `y`. With no TTY it prints the diff, exits non-zero and changes nothing. Declining changes nothing.
+  - Needs a TTY and a `y` to change `statusLine`. With no TTY it prints the diff, exits non-zero and changes nothing. Declining changes nothing.
+  - A `statusLine` that already runs the tap is left unchanged, with no prompt and no TTY needed. That includes a `grid-fleet tap --` call written inline inside another command, for example in a quoted argument. Only the tap record is written.
+  - **Do not re-run it where the tap is hidden inside a wrapper script** (or a file or variable that holds the old command). grid-fleet cannot see it there, so it offers to wrap the script, and the tap would then run twice.
+  - Records the settings file in the tap record, so `collect` can warn if the tap later disappears (see [Missing statusLine tap warning](#missing-statusline-tap-warning)).
   - Writes a byte-for-byte backup `settings.json.grid-fleet-backup-<UTC time>` first, then rewrites the file atomically. All other settings are kept.
   - Saves the original command in the grid-fleet config as `statusline_original`.
   - With no statusLine configured, it shows a tap with no original command and still asks.
-  - It is the only code path that writes `settings.json`. No other command touches it.
+  - `--statusline` and `--uninstall` are the only code paths that write `settings.json`. `collect` reads it (see below) and never writes it.
 - `--uninstall`: unloads and removes the timer files grid-fleet created and restores `statusLine.command`. TTY and `y` required. It leaves `interval_s`, `hub` and `account` in the config.
   - The original command comes from the tap wrapper in that `settings.json`, not from `statusline_original` (one slot shared by every Claude directory using the config). If the two differ, the plan says so and the wrapper's is used.
   - A wrapper with no original command means the `statusLine` entry is removed (refused if it has keys other than `type` and `command`). If `statusline_original` is `""`, an empty command is restored instead.
   - A statusLine that is not wrapped is left alone. An unreadable or invalid settings file, or a wrapper whose tail after `tap --` is neither empty nor `/bin/sh -c '<command>'`, is refused: statusLine unchanged, exit 1.
   - A restore writes a backup first, and sets `statusline_original` to null if it held the restored original.
-- `--statusline --uninstall`: restores only the statusLine.
+  - A confirmed restore also removes the settings file from the tap record, so an intentional uninstall never warns.
+  - With nothing to restore but the file still watched (the tap was replaced or removed), the plan says grid-fleet will stop watching it. That needs the same TTY and `y`, and changes only the record.
+  - Declining, having no TTY or a refused restore leaves the record as it was.
+- `--statusline --uninstall`: restores only the statusLine (and updates the record the same way).
+- If the tap record cannot be written, `--statusline` and `--uninstall` print a fixed error and exit 1. A `statusLine` change already made stays in place. Fix the state directory and run the same command again.
 - Exit codes: 0 ok or plan printed, 1 refused or failed, 2 bad usage (such as an invalid interval).
 
 Limits capture:
@@ -178,10 +186,40 @@ Limits capture:
 - It records only `captured_at`, and per window `used_pct` and `resets_at`, to `limits.json` in the state dir (mode 0600). It never stores the rest of the payload.
 - `rate_limits` appear only for Pro/Max, and only after a session's first API response. Until then the view shows `unknown` for that window. It does not show 0%.
 
+## Missing statusLine tap warning
+
+Another tool can replace `statusLine.command`, and limits capture then stops without any sign. `collect` checks for that.
+
+- What is watched: the settings files listed in `statusline-taps.json` in the state dir (local only, mode 0600). Each is checked wherever it is, whatever Claude directory the timer's environment points at.
+- The tap counts as present when `grid-fleet tap --` is written in `statusLine.command`, at the start or inline (quoted up to three levels deep).
+- If it is gone from any watched file (or the file or its `statusLine` is gone), the snapshot gets the warning `statusLine tap missing`, and the hub view shows that line under the host's row. Stale hosts show nothing.
+- If a watched file cannot be checked (invalid JSON, unreadable, not a regular file, over 1 MiB, or a command over 64 KiB that mentions `grid-fleet`), the warning is `statusLine tap check failed`. It is in the snapshot only; the view does not show it.
+- Nothing is repaired for you. To put the tap back, run `grid-fleet install --statusline`. To stop watching, run `grid-fleet install --statusline --uninstall` and confirm. For a non-default Claude directory, set `CLAUDE_CONFIG_DIR` (or `GRID_FLEET_CLAUDE_DIR`) for that command; the record file lists the watched paths.
+
+False positives:
+
+- A wrapper script, file or variable that calls the tap indirectly is not followed, so it warns although limits still flow. The way out is to stop watching. That host's file is then unwatched until the tap is visible in `settings.json` again. Do not re-run `install --statusline` there: the tap would run twice.
+- Removing the tap by hand warns too. Stop watching to clear it.
+
+Not detected: a tap that is written in the command but broken (for example it points at a moved or deleted clone), and project-level, local or managed settings files that override the user-level `statusLine`.
+
+When watching starts:
+
+- `install --statusline` records the file.
+- `collect` records the settings file of its own Claude directory when it sees the tap there. If the tap stays written inline in that file after you stop watching, the next `collect` records it again.
+- For installs made before this warning existed: with no record file at all and a non-empty `statusline_original` in the config, `collect` assumes its own settings file had the tap, so a tap that was already lost warns on the first run after upgrading.
+
+Limits of that inference:
+
+- A lost tap is not detected where there is no saved original, such as a tap installed where there was no `statusLine`. Re-running `install --statusline` fixes the host and records it.
+- With several Claude directories, or an earlier install only in a non-default one, it can watch a file that never had the tap. Stop watching that file.
+- With several Claude directories, running install or uninstall for one of them before the first `collect` after upgrading creates the record, and the others are then not inferred. An intact tap there is still picked up when `collect` runs against that directory; otherwise re-run `install --statusline` for it.
+- Deleting the state dir deletes the record. An intact tap is recorded again; the inference above also applies again.
+
 ## Environment overrides
 
 - `GRID_FLEET_CONFIG`: config file path.
-- `GRID_FLEET_STATE_DIR`: state dir (`snapshot.json`, `offsets.json`, `limits.json`, `inbox/`). Default `$XDG_STATE_HOME/grid-fleet` or `~/.local/state/grid-fleet`.
+- `GRID_FLEET_STATE_DIR`: state dir (`snapshot.json`, `offsets.json`, `limits.json`, `statusline-taps.json`, `inbox/`). Default `$XDG_STATE_HOME/grid-fleet` or `~/.local/state/grid-fleet`.
 - `GRID_FLEET_CLAUDE_DIR`: Claude directory that holds `projects/`. Falls back to `CLAUDE_CONFIG_DIR`, then `~/.claude`.
 - `GRID_FLEET_CLAUDE_BIN`: the `claude` executable. Default `claude` on `PATH`.
 - `GRID_FLEET_NOW`: fixed epoch seconds for the clock (tests).
@@ -202,7 +240,7 @@ Details: [`design.md`](openspec/changes/archive/2026-11-05-fleet-tracer-bullet/d
 
 - The collector depends on Claude Code's on-disk layout, which is undocumented.
 - Tested version list: 2.1.304, 2.1.305, 2.1.311, 2.1.318 and 2.1.336 (the versions the layout and `claude agents --json` were verified on).
-- Any other version still collects. The snapshot gets a warning `claude <version> not in tested versions`. The warning is in `snapshot.json` and the pushed snapshot; the view does not display it.
+- Any other version still collects. The snapshot gets a warning `claude <version> not in tested versions`. The warning is in `snapshot.json` and the pushed snapshot; the view does not display it (the only warning it shows is `statusLine tap missing`).
 - If `claude` is not found (it is often missing from the PATH of a non-interactive shell), `sessions` is `unknown` and the snapshot carries a warning. Put `claude` on the `PATH` before running `install`, or set `GRID_FLEET_CLAUDE_BIN`.
 
 ## Privacy
@@ -214,7 +252,7 @@ What leaves each machine, in every snapshot pushed to the hub:
 - Token totals: output, input, cache-creation and cache-read, for 24 hours, 7 days and per UTC day.
 - Subagent type names with invocation counts and output tokens, for the last 7 days. That includes the built-in type names AND any custom agent type names you have defined. A custom name can carry project or customer wording. grid-fleet does not filter these. If that matters to you, rename or avoid sensitive agent names.
 - Limits: used percentage and reset time for the 5-hour and 7-day windows, and when they were captured.
-- The Claude Code version, the collection time and interval, and short warning strings that contain no paths and no transcript text.
+- The Claude Code version, the collection time and interval, and short warning strings that contain no paths and no transcript text. That includes the two fixed strings `statusLine tap missing` and `statusLine tap check failed`, with no path, count or command text.
 
 What never leaves the machine, in any snapshot, whatever the config:
 
@@ -227,6 +265,8 @@ What never leaves the machine, in any snapshot, whatever the config:
 - There is no opt-in in v1 to send more.
 - Transcripts are read for `type`, `message.id`, `message.usage` and `timestamp` only; subagent meta files for `agentType` only. Nothing else is stored or logged.
 - Local-only files: `offsets.json` is keyed by transcript paths under your Claude projects directory, so it does contain project directory names and session ids. It stays in the local state dir and is never sent.
+- `statusline-taps.json` is local only too: it holds the paths of the settings files being watched. It is never sent.
+- To check the tap, `collect` reads the watched `settings.json` files and the one in its own Claude directory. Only `statusLine.command` is examined; no part of the file is stored, logged or sent.
 - Nothing is sent anywhere except to the hub you configure.
 
 ## Security model
@@ -240,6 +280,7 @@ Documented, not enforced, in v1.
 - The hub only reads its own inbox and opens no port. `view` is read-only.
 - `install` writes user-level timers only. No root.
 - `install --statusline` edits `statusLine.command` only after you confirm the exact diff. `settings.json` can hold secrets, and `install` leaves a byte-for-byte backup of it next to the original. Protect (or delete) those backups.
+- `collect` opens `settings.json` read-only on every tick to check the tap. It never writes it.
 - The tap makes no network calls and reads no credentials, tokens or Keychain. It runs on every statusLine refresh and never blocks on anything remote.
 - `push` relies on your own ssh configuration and agent. grid-fleet stores no keys, passwords or tokens.
 - Standard library only, no third-party dependencies.

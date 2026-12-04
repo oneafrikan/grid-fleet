@@ -37,8 +37,8 @@ Files: `grid_fleet/hub.py`, `grid_fleet/view.py`, `tests/test_hub.py`, `tests/te
 
 Files: `README.md`, `CLAUDE.md`. Acceptance: docs match the built behaviour. Needs groups 2-4.
 
-- [ ] 5.1 README: describe the warning, the "stop watching" command, indirect-wrapper false positives, the limits of inferring earlier installs (`design.md` R2, R10), that `install --statusline` must not be re-run where the tap is hidden in a wrapper script (R9), the new local-only file under Privacy, and correct the statement that the view displays no warnings; verify each claim against the code
-- [ ] 5.2 CLAUDE.md: note that `collect` reads `statusLine.command` only and never writes settings; verify with a grep for statements the change makes stale
+- [x] 5.1 README: describe the warning, the "stop watching" command, indirect-wrapper false positives, the limits of inferring earlier installs (`design.md` R2, R10), that `install --statusline` must not be re-run where the tap is hidden in a wrapper script (R9), the new local-only file under Privacy, and correct the statement that the view displays no warnings; verify each claim against the code
+- [x] 5.2 CLAUDE.md: note that `collect` reads `statusLine.command` only and never writes settings; verify with a grep for statements the change makes stale
 
 ## 6. Gates
 
