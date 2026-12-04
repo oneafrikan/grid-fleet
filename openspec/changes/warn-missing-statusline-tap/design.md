@@ -75,7 +75,7 @@ Decided:
 - Never writes `settings.json`. Repair stays a human running `install --statusline`, with its existing diff and confirmation.
 - Lives in a new module (for example `grid_fleet/tapwatch.py`) that does not import `install`. The tap's import set is unchanged.
 
-Implementation bounds, added while building R4 and not yet reviewed by the maintainer:
+Decided: the implementation bounds added while building R4 (accepted by the maintainer on 2026-12-04):
 - A settings file over 1 MiB, a record over 64 KiB, and a command over 64 KiB that mentions `grid-fleet` are not parsed: "check failed" (record: unusable). The command is split again at every level of quoting, so its size is bounded.
 - Numbers in the settings file are skipped, not converted: a megabyte of digits takes seconds to convert.
 - Quoted words are opened to 3 levels below the command itself (R3's fixed depth).
@@ -133,7 +133,7 @@ Decided: if `install` (including uninstall) cannot write the record, it prints a
 
 ### R12. The command is cut into words the way a shell cuts it
 
-Added from release-gate findings; refines how R3 splits, not what it looks for. Not yet reviewed by the maintainer.
+Decided: accepted by the maintainer on 2026-12-04. Added from release-gate findings; refines how R3 splits, not what it looks for.
 - Operators, redirects, parentheses, backquotes and newlines end a word even with no white space around them. Without this, `tap --;true` read as missing and install offered to wrap it a second time.
 - Text after an unquoted `#` at the start of a word is a comment and does not count, at every level of quoting. A `#` inside a word is ordinary text.
 - `shlex` does neither of these both correctly, so `tapwatch` has its own small splitter. Nothing is expanded or executed.
@@ -141,7 +141,7 @@ Added from release-gate findings; refines how R3 splits, not what it looks for. 
 
 ### R13. Short of rows, the in+cache line gives way
 
-Added from a release-gate finding; adjusts the row cost in R6. Not yet reviewed by the maintainer.
+Decided: accepted by the maintainer on 2026-12-04. Added from a release-gate finding; adjusts the row cost in R6.
 - When the hosts table would be truncated, each affected host drops its muted in+cache line. Figures and warning stay together.
 - Without this, 60x16 with two accounts and both hosts warned showed no host row at all, and drew the subagent panel under the truncated table.
 - A host with token figures then costs no more rows than before the warning. One without an in+cache line has nothing to give up and still costs one more.

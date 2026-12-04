@@ -28,7 +28,7 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 8.1 PARKED (maintainer, 2026-11-05): timers across sleep and reboot; the maintainer will run it when they next travel with a laptop and report back. Left unticked in the archived `tasks.md`.
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
-- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`; the later test-isolation commits have not been run on 3.9. 6.1 security review done (round 2: PASS, no Critical/High/Medium). Open: 6.2 HUMAN real-machine check (runbook below), then archive.
+- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`; the later test-isolation commits have not been run on 3.9. 6.1 security review done (round 2: PASS, no Critical/High/Medium). Open: 6.2 HUMAN real-machine check (runbook below), then archive. Follow-up 50 BLOCKS the archive.
 
 ## How to run it
 
@@ -203,6 +203,20 @@ Parked by the maintainer 2026-11-05: to be run on the next laptop trip, result r
 41. A permanent ssh error (for example a bad alias) is now retried, so it costs about 20 s per tick (the 5 s and 15 s waits).
 42. Push-retry test gaps from QA: m17 and m35 are uncovered, and the worst-case-duration test is tautological.
 43. Unverified: the systemd overlap behaviour, that is, what happens when a tick is still running when the next one fires (extends follow-up 38).
+
+## Follow-up change: `warn-missing-statusline-tap` review findings (44-52; all Low or pre-existing; none fixed; 50 BLOCKS ARCHIVE)
+
+To be handled in a follow-up change (not yet created). Found in review of `warn-missing-statusline-tap`; each checked by reading `grid_fleet/tapwatch.py` and `grid_fleet/install.py`. 50-52 are pre-existing behaviour in `grid_fleet/install.py`.
+
+44. Low: the splitter (`_tokens` in `grid_fleet/tapwatch.py`) can read a `#` as a comment where the shell would not, and so hide a running tap: inside backquotes (it drops the rest of the line, past the closing backquote), directly after a `)` that closes a substitution, or after a carriage return. `collect` then warns "missing" falsely, and `install --statusline` offers to wrap a second time (behind its diff and `y`).
+45. Low: commands the splitter cannot judge (a heredoc containing an apostrophe, `$'..'` quoting, over 64 KiB, deeper quoting than `MAX_DEPTH`) are treated by `install --statusline` as having no tap, unless the strict recogniser finds the wrapper at the head. `collect` reports an over-length command as "check failed" and the others as "missing".
+46. Low: textual mentions count as installed, for example after `echo` or after `||`, so a tap lost that way is not reported and `install --statusline` says already wrapped. The textual check is accepted in the change's `design.md` (R12).
+47. Low, needs a maintainer decision and a spec delta: an unusable record file silently drops the watched paths. `read_record` returns none, `collect` adds no warning for the record itself, and the next write replaces the file. `design.md` R1 currently specifies "counts as empty".
+48. Low: the number of record entries is not capped (only the 64 KiB file size on read), and `collect` probes every one.
+49. Low: for `#/path ... tap --` with no space after `#`, `collect` warns "missing" (a comment) but `install --statusline` says already wrapped (`shlex.split` in `_tap_words` does not treat `#` as a comment).
+50. BLOCKS ARCHIVE of `warn-missing-statusline-tap`. Pre-existing: the strict recogniser (`_tap_words`) also accepts glued forms such as `x;<wrapper>`, and uninstall rewrites the whole command, dropping what was glued on. The change's `install-timers` spec delta says restoring rewrites a command only when the tap wrapper is the command itself, which is inaccurate for these. Fix the code or reword the delta BEFORE the change is archived.
+51. Low, pre-existing: the uninstall refusal for a wrapper with an unrecognised tail prints the whole `statusLine` command to the terminal (`_original_from_tap` in `grid_fleet/install.py`, around line 610). It can hold secrets.
+52. Low, pre-existing: `_show` in `grid_fleet/install.py` passes raw DEL and C1 characters through to the terminal (`json.dumps` with `ensure_ascii=False` escapes neither).
 
 ## Remote
 
