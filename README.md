@@ -2,7 +2,7 @@
 
 A btop-style terminal dashboard for your Claude Code sessions across all your machines.
 
-**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop). The [missing statusLine tap warning](#missing-statusline-tap-warning) has passed its security review and a check on a real machine. The [highest-figure rule for limits](#which-limits-figure-is-shown) is covered by the author's tests only: not yet independently reviewed or checked on a real machine.**
+**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop). The [missing statusLine tap warning](#missing-statusline-tap-warning) has passed its security review and a check on a real machine. The [highest-figure rule for limits](#which-limits-figure-is-shown) has passed independent QA and is not yet checked on a real machine (tasks 5.2, 5.3).**
 The specs are in [`openspec/specs/`](openspec/specs/); the original plan is archived in [`openspec/changes/archive/2026-11-05-fleet-tracer-bullet/`](openspec/changes/archive/2026-11-05-fleet-tracer-bullet/).
 
 ## What it is
@@ -216,6 +216,7 @@ When a figure is too high:
 - A real drop inside a window (for example after a plan change or a correction by the provider) is not shown until the window resets, or a capture with a different reset time arrives.
 - To clear it sooner, delete `limits.json` from the state dir of every host that holds the figure. For a host that no longer pushes, delete its `<host>.json` from the hub inbox too. The hub sees the change at each host's next tick, and a cleared host reports no limits until one of its sessions sends them again.
 - The figure comes back if a session that still holds it redraws its statusLine.
+- A stored percentage far outside the normal range (above 1000) is never replaced for its reset time and shows as `unknown`; clear it the same way (`TODO.md` follow-up 57).
 
 Mixed versions: the rule on one host needs that spoke updated, and the rule across hosts needs the hub updated. Either order works. An older hub still shows the most recently captured snapshot.
 
