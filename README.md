@@ -162,6 +162,7 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
   - Prints the exact before and after of `statusLine.command` and what else is written.
   - Needs a TTY and a `y` to change `statusLine`. With no TTY it prints the diff, exits non-zero and changes nothing. Declining changes nothing.
   - A `statusLine` that already runs the tap is left unchanged, with no prompt and no TTY needed. That includes a `grid-fleet tap --` call written inline inside another command, for example in a quoted argument. Only the tap record is written.
+  - grid-fleet can fail to see a running tap, for example when an apostrophe in a heredoc leaves it unable to split the command, or inside a larger command over 64 KiB. It then offers to wrap it again: read the before and after before confirming.
   - **Do not re-run it where the tap is hidden inside a wrapper script** (or a file or variable that holds the old command). grid-fleet cannot see it there, so it offers to wrap the script, and the tap would then run twice.
   - Records the settings file in the tap record, so `collect` can warn if the tap later disappears (see [Missing statusLine tap warning](#missing-statusline-tap-warning)).
   - Writes a byte-for-byte backup `settings.json.grid-fleet-backup-<UTC time>` first, then rewrites the file atomically. All other settings are kept.
@@ -171,13 +172,13 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
 - `--uninstall`: unloads and removes the timer files grid-fleet created and restores `statusLine.command`. TTY and `y` required. It leaves `interval_s`, `hub` and `account` in the config.
   - The original command comes from the tap wrapper in that `settings.json`, not from `statusline_original` (one slot shared by every Claude directory using the config). If the two differ, the plan says so and the wrapper's is used.
   - A wrapper with no original command means the `statusLine` entry is removed (refused if it has keys other than `type` and `command`). If `statusline_original` is `""`, an empty command is restored instead.
-  - Only a command that is the wrapper and nothing else (white space around it aside) is restored. With anything attached to it (another command, a pipe or redirect, a comment, a line break or line continuation), it counts as a tap inside another command (below) and is not rewritten.
+  - Only a command that is the wrapper and nothing else (white space around it aside) is restored. The first word, the interpreter, is not checked. With another command, a pipe or redirect, a comment, a line break or a line continuation attached, it is not rewritten; where grid-fleet still sees the tap, it counts as a tap inside another command (below). Extra arguments are refused (next item).
   - A statusLine that is not wrapped, including one where the tap is only in a comment, is left alone. An unreadable or invalid settings file, or a wrapper whose tail after `tap --` is neither empty nor `/bin/sh -c '<command>'`, is refused: statusLine unchanged, exit 1.
   - A restore writes a backup first, and sets `statusline_original` to null if it held the restored original.
   - A confirmed restore also removes the settings file from the tap record, so an intentional uninstall never warns.
   - With nothing to restore but the file still watched (the tap was replaced or removed), the plan says grid-fleet will stop watching it. That needs the same TTY and `y`, and changes only the record.
   - Declining, having no TTY or a refused restore leaves the record as it was.
-  - If the tap call is inside another command, it is not rewritten. The plan says it is still running and must be removed by hand, and that the next `collect` watches the file again if it is `collect`'s own settings file.
+  - If the tap call is inside another command, it is not rewritten. The plan says it is still running and must be removed by hand, and that the next `collect` watches the file again if it is `collect`'s own settings file. That last part holds only where `collect` can see the tap: not in a command over 64 KiB, or one it cannot split or misreads (see [Missing statusLine tap warning](#missing-statusline-tap-warning)).
 - `--statusline --uninstall`: restores only the statusLine (and updates the record the same way).
 - If the tap record cannot be written, `--statusline` and `--uninstall` print a fixed error and exit 1. A `statusLine` change already made stays in place. Fix the state directory and run the same command again.
 - Exit codes: 0 ok or plan printed, 1 refused or failed, 2 bad usage (such as an invalid interval).
@@ -193,7 +194,7 @@ Limits capture:
 Another tool can replace `statusLine.command`, and limits capture then stops without any sign. `collect` checks for that.
 
 - What is watched: the settings files listed in `statusline-taps.json` in the state dir (local only, mode 0600). Each is checked wherever it is, whatever Claude directory the timer's environment points at.
-- The tap counts as present when `grid-fleet tap --` is written in `statusLine.command`, at the start or inline (quoted up to three levels deep). Shell operators and redirects may touch it (`tap --;true`). Text after a shell `#` comment does not count.
+- The tap counts as present when `grid-fleet tap --` is written in `statusLine.command`, at the start or inline (quoted up to three levels deep). Shell operators and redirects may touch it (`tap --;true`). Text after a `#` comment does not count. The check does not read text exactly as a shell does: after a carriage return, inside backquotes or right after the `)` of a substitution it can take a running call for a comment, and a command it cannot split (an apostrophe in a heredoc can cause that) counts as having no tap.
 - If it is gone from any watched file (or the file or its `statusLine` is gone), the snapshot gets the warning `statusLine tap missing`, and the hub view shows that line under the host's row. Stale hosts show nothing.
 - If a watched file cannot be checked (invalid JSON, unreadable, not a regular file, over 1 MiB, or a command over 64 KiB that mentions `grid-fleet`), the warning is `statusLine tap check failed`. It is in the snapshot only; the view does not show it.
 - Nothing is repaired for you. To put the tap back, run `grid-fleet install --statusline`. To stop watching, run `grid-fleet install --statusline --uninstall` and confirm. For a non-default Claude directory, set `CLAUDE_CONFIG_DIR` (or `GRID_FLEET_CLAUDE_DIR`) for that command; the record file lists the watched paths.
