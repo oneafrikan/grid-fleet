@@ -56,9 +56,9 @@ MAX_INTERVAL_S = 3600
 # Most inbox files read per scan; the rest are counted as skipped. Real fleets have a dozen
 # hosts. Bounds the work (and memory) a directory full of files can cause per refresh.
 MAX_INBOX_FILES = 512
-# `limits.captured_at` may be at most this far ahead of the hub clock (spoke clock skew).
-# Further ahead is not believable and would beat every honest capture forever, so such a
-# snapshot's limits are ignored (the windows show as unknown).
+# A capture time (`limits.captured_at` or a window's own) may be at most this far ahead of the
+# hub clock (spoke clock skew). Further ahead is not believable and would stay the newest
+# capture forever, so such a snapshot's limits, or that window, are ignored.
 MAX_CAPTURE_SKEW_S = 300
 # Largest count the reader believes. Real token counts stay far below this; a snapshot
 # claiming more (e.g. 10**400, which fits in the file size cap) is treated as "not
@@ -179,8 +179,9 @@ class LimitWindow:
     pct          used percentage 0-100, or None = render `unknown` (absent, invalid or expired).
                  Never 0 for "we do not know".
     resets_at    epoch s the window resets; None when not promised.
-    age_s        hub now - the capture time of the snapshot it came from (>= 0); None when
-                 no snapshot supplied the window. The view prints it as `as of <age>`.
+    age_s        hub now - the newest capture time among those reporting THIS figure (>= 0);
+                 None when no snapshot supplied the window. Other hosts may have captured the
+                 window more recently with a lower figure. The view prints it as `as of <age>`.
     expired      True when the stored window's resets_at has passed: the stored percentage no
                  longer applies, so pct is None. Lets the view say why it is unknown.
     """
@@ -465,10 +466,10 @@ def _account_label(snapshot: dict) -> str:
 def _snapshot_limits(snapshot: dict, now: int) -> Tuple[Optional[int], dict]:
     """(captured_at, limits dict) from a snapshot; (None, {}) when there is nothing usable.
 
-    Without a believable captured_at the snapshot cannot take part in "greatest captured_at",
-    so its limits are ignored rather than guessed at. "Believable" includes not being dated
-    more than MAX_CAPTURE_SKEW_S after the hub clock: a future stamp would otherwise win the
-    "greatest captured_at" contest for good.
+    Without a believable captured_at nothing says how recent the snapshot's windows are, so
+    its limits are ignored rather than guessed at. "Believable" includes not being dated
+    more than MAX_CAPTURE_SKEW_S after the hub clock: a future stamp would otherwise stay
+    the newest capture for good.
     """
     lim = snapshot.get("limits")
     if not isinstance(lim, dict):
@@ -479,27 +480,52 @@ def _snapshot_limits(snapshot: dict, now: int) -> Tuple[Optional[int], dict]:
     return captured, lim
 
 
+def _window_captured(window: dict, file_captured: int, now: int) -> Optional[int]:
+    """When this window's figure was captured, or None if the window must be ignored.
+
+    The window's own `captured_at` is optional (older spokes send none) and untrusted. One
+    that is further ahead of the hub clock than the skew allowance, however large, drops the
+    window; any other unusable value counts as absent, leaving the snapshot's file-level time.
+    """
+    raw = window.get("captured_at")
+    # Compared before _epoch: a number beyond MAX_EPOCH must be rejected, not ignored.
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > now + MAX_CAPTURE_SKEW_S:
+        return None
+    own = _epoch(raw)
+    return file_captured if own is None else own
+
+
 def _pick_window(candidates, window: str, now: int) -> LimitWindow:
     """Choose one window from (captured_at, limits) pairs of one account's hosts (any status).
 
-    Each window is chosen independently: the greatest captured_at among the snapshots that
-    carry a usable value for THIS window wins (a host that has only seen the 5h window must
-    not blank out another host's 7d). Ties keep the first (candidates are in host order).
-    Then the expiry rule: resets_at <= now means the stored percentage is stale -> unknown.
+    Each window is chosen independently, from the snapshots that carry a usable value for
+    THIS window (a host that has only seen the 5h window must not blank out another's 7d):
+
+      1. If any of them has not reset yet, the expired ones are out.
+      2. The reset time in force is that of the most recently captured one (ties keep the
+         first, in host order). This follows a new window, or another account, at once.
+      3. Among those with exactly that reset time, the highest percentage wins, because
+         usage within a window does not fall: a lower figure is a stale one, however
+         recently it was sent. Its age is that of the newest capture reporting it.
+
+    If everything has expired the result is unknown (the stored % no longer applies).
     """
-    best = None  # (captured_at, pct, resets_at)
-    for captured, lim in candidates:
+    usable = []  # (captured_at, pct, resets_at)
+    for file_captured, lim in candidates:
         w = lim.get(window)
         if not isinstance(w, dict):
             continue
         pct, resets = _pct(w.get("used_pct")), _epoch(w.get("resets_at"))
         if pct is None or resets is None:
             continue  # half a window is no window: never show a bar we cannot place in time
-        if best is None or captured > best[0]:
-            best = (captured, pct, resets)
-    if best is None:
+        captured = _window_captured(w, file_captured, now)
+        if captured is not None:
+            usable.append((captured, pct, resets))
+    if not usable:
         return LimitWindow()  # absent everywhere: unknown, not 0
-    captured, pct, resets = best
+    pool = [c for c in usable if c[2] > now] or usable
+    resets = max(pool, key=lambda c: c[0])[2]
+    pct, captured = max((c[1], c[0]) for c in pool if c[2] == resets)
     age = max(0, now - captured)  # hub clock; clamped like host age
     if now >= resets:
         return LimitWindow(None, resets, age, True)
@@ -512,8 +538,9 @@ def build_limits(entries, now: int) -> Tuple[AccountLimits, ...]:
     Maintainer decision (design.md "Limits across hosts": "among fresh-or-stale hosts"):
     a stale host is NOT excluded here. Limits are a property of the account, not of the
     host that happened to capture them, so a host that went quiet may still hold the newest
-    capture. The data stays honest without a staleness filter: the `as of <age>` label shows
-    how old the capture is, and the `resets_at` rule turns an expired window into unknown.
+    or highest figure. The data stays honest without a staleness filter: the `as of <age>`
+    label shows how old that figure is, and the `resets_at` rule turns an expired window
+    into unknown. Which capture wins is _pick_window's rule.
     Totals, leaderboard and sparkline still exclude stale hosts; only this strip differs.
 
     The caller passes the entries of every host with a valid snapshot (never-reported hosts

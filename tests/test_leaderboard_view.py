@@ -463,7 +463,7 @@ class TestLeaderboardView(PanelCase):
         for t in texts:
             for name in ("main", "core-researcher", "grid-backend-dev"):
                 if " %s " % name in t or (name in t and "█" in t):
-                    bars[name] = t.count("█")
+                    bars[name] = t.split("│")[2].count("█")  # leaderboard half only
         self.assertGreater(bars["main"], bars["core-researcher"])
         self.assertGreater(bars["core-researcher"], bars["grid-backend-dev"])
         self.assertGreaterEqual(bars["grid-backend-dev"], 1)

@@ -19,12 +19,18 @@ What the tap does, once per statusLine refresh (so it must stay fast: the spec b
 limits.json (schema 1), written 0600 via tmp + rename:
 
     {"schema": 1, "captured_at": <epoch s>,
-     "five_hour": {"used_pct": 42.0, "resets_at": <epoch s>},
-     "seven_day": {"used_pct": 18.0, "resets_at": <epoch s>}}
+     "five_hour": {"used_pct": 42.0, "resets_at": <epoch s>, "captured_at": <epoch s>},
+     "seven_day": {"used_pct": 18.0, "resets_at": <epoch s>, "captured_at": <epoch s>}}
 
-Privacy: only the fields above are ever copied out of the payload. The payload
-also carries a working directory, session id, transcript path and model; none of
-those is read into the file, so none can reach a snapshot.
+A window's captured_at is when its stored figure was last reported (or set); the
+file-level one is the newest of those. Files from earlier versions have only the
+file-level time. A payload cannot lower a stored figure for the same resets_at:
+any session may redraw its statusLine with old figures (see _keeps_stored).
+
+Privacy: only used_pct and resets_at are ever copied out of the payload; the
+capture times come from this host's clock. The payload also carries a working
+directory, session id, transcript path and model; none of those is read into the
+file, so none can reach a snapshot.
 
 Startup cost is the dominant cost of the tap (it is a fresh interpreter every refresh),
 so this module deliberately imports only json/math/os/sys, the builtin _signal and the
@@ -138,6 +144,11 @@ def _read_file(path: str) -> "Optional[dict]":
     for name in WINDOWS:
         win = _clean_window(raw.get(name), "used_pct", "used_pct")
         if win is not None:
+            # The window's own time is optional (older files) and checked apart from the
+            # figure: a bad one is dropped without losing the window.
+            own = raw[name].get("captured_at")
+            if _is_number(own):
+                win["captured_at"] = own
             out[name] = win
     # A file with no window carries no information: same as "never captured".
     return out if len(out) > 1 else None
@@ -148,23 +159,49 @@ def read_limits(config) -> "Optional[dict]":
     return _read_file(limits_path(config))
 
 
+def _keeps_stored(stored: dict, incoming: dict, now: int) -> bool:
+    """Must the stored window survive this payload's version of it?
+
+    The payload is the newest capture, but not necessarily the newest knowledge: it may
+    come from a session still holding figures from long ago. Two cases give that away:
+    a lower percentage for the very same reset time (usage within a window does not
+    fall), and an already expired window arriving while the stored one has not reset.
+    Any other difference, including a different unexpired resets_at, is believed.
+    """
+    if incoming["resets_at"] == stored["resets_at"]:
+        return incoming["used_pct"] < stored["used_pct"]
+    return incoming["resets_at"] <= now < stored["resets_at"]
+
+
 def _merge(previous: "Optional[dict]", new: dict, now: int) -> dict:
     """Build the next file content (merge rule from the limits-capture spec).
 
-    A window absent from the new payload keeps its previous stored value only
-    while that value's resets_at is still in the future; otherwise it is dropped.
-
-    Known limitation (spec has a single file-level captured_at, so this is
-    accepted, not fixed here): captured_at is set to `now` on every write, so a
-    carried-forward window looks as fresh as the one just captured, and the
-    view's "as of <age>" for it understates its real age.
+    Each window is judged on its own. `previous` is a cleaned file (_read_file) or None.
+    A window in the new payload is stored with captured_at = now unless _keeps_stored
+    says the stored one wins. A window absent from the payload is carried forward only
+    while its resets_at is still in the future. Whatever is kept keeps its own
+    captured_at, so its age stays true.
     """
-    merged = {"schema": SCHEMA, "captured_at": now}
+    windows = {}
     for name in WINDOWS:
+        stored = None
+        if previous and name in previous:
+            # A file from an earlier version has no window time: the file's is the best
+            # known. A time later than now (clock stepped back) is cut to now, or a kept
+            # window would stay future-dated and the hub would ignore it.
+            stored = dict(previous[name])
+            stored["captured_at"] = min(stored.get("captured_at", previous["captured_at"]), now)
         if name in new:
-            merged[name] = new[name]
-        elif previous and name in previous and previous[name]["resets_at"] > now:
-            merged[name] = previous[name]
+            if stored and _keeps_stored(stored, new[name], now):
+                windows[name] = stored
+            else:
+                windows[name] = dict(new[name], captured_at=now)
+        elif stored and stored["resets_at"] > now:
+            windows[name] = stored
+    # The file-level time is the newest window's, not "now": a write that kept every
+    # stored figure learned nothing new. `new` is never empty, so there is a window.
+    merged = {"schema": SCHEMA, "captured_at": max(w["captured_at"] for w in windows.values())}
+    merged.update(windows)
     return merged
 
 
@@ -201,9 +238,9 @@ def capture(config, data: bytes) -> bool:
     modified. Raises OSError if the write fails (the tap catches it).
 
     Concurrency: the rename makes every reader see complete JSON. The
-    read-merge-write is not locked, so two simultaneous taps are last-writer-wins;
-    at worst a carried-forward window is dropped until the next payload brings it
-    back (both windows normally arrive together, so this is rare).
+    read-merge-write is not locked (accepted: a lock would cost the hot path), so two
+    simultaneous taps are last-writer-wins: a higher figure or a carried-forward window
+    can be lost until a payload reports it again.
     """
     new = _slice_from_payload(data)
     if not new:

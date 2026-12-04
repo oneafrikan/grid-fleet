@@ -29,6 +29,8 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
 - [x] Change `warn-missing-statusline-tap` (archived 2026-12-04, maintainer sign-off; follow-ups 53, 55 and 56 left for later): groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`. 6.1 security review done (round 2: PASS, no Critical/High/Medium). 6.2 real-machine check done 2026-12-04, run by Claude (the main session) at the maintainer's explicit request although marked HUMAN (see `docs/spikes.md`). Follow-up 50, which blocked the archive, is fixed together with 49. First review of that fix at `a6c1948`: QA BLOCK, security PASS with two Lows. After the fix round: QA PASS and security PASS at `853fb55`; 901 tests OK (1 skipped) on Linux and on macOS Python 3.9.6 (QA's runs).
+- [ ] Change `keep-highest-limit-figure` (merged 2026-12-04): a stale lower limits figure no longer replaces a higher one for the same reset time, on one host (tap) or across hosts (hub). Decisions R1-R10 in its `design.md`. Independent QA PASS: 952 tests OK (1 skipped) on Linux and on macOS Python 3.9.6; tap added p95 25.7 ms on macOS, 15.8 ms on Linux (50 ms bound). Open: HUMAN checks 1.3, 5.2, 5.3, then archive.
+- [ ] Change `taller-token-chart` (merged 2026-12-04): the token chart fills the panel height. Independent QA PASS. Open: HUMAN look in a real terminal (1.4), then archive.
 
 ## How to run it
 
@@ -175,7 +177,7 @@ Parked by the maintainer 2026-11-05: to be run on the next laptop trip, result r
 19. A subagent whose meta file says `agentType` `main` or `unknown` merges into the `main` or `unknown` leaderboard bucket.
 20. Hub account labels are cut to 32 ASCII characters, so near-identical long labels can merge into one limits block. `install --account` refuses labels the hub would rewrite; a hand-edited config can still hold one.
 21. No warning when `limits.json` is corrupt or unreadable: `limits` is `null` and the view shows `unknown`. Consider a `limits file unreadable` warning.
-22. Limits carry one `captured_at` for both windows, so the capture age can understate the age of a window that was absent from the latest payload. Consider per-window capture times if this matters.
+22. FIXED (change `keep-highest-limit-figure`): limits carried one `captured_at` for both windows, so the capture age could understate the age of a window that was absent from the latest payload. Each window now has its own `captured_at`. An older hub, and a spoke not yet updated, behave as before.
 23. The `.claude/` OpenSpec scaffold exists in git history (commit "openspec init"). Kept (maintainer decision); it is gitignored and untracked now.
 24. `settings.json` backups from `install --statusline` and `--uninstall` accumulate unpruned next to the file. They can hold secrets (README Security model). S4: their mode is the original's mode capped at 0600.
 25. The tap applies no timeout to the original statusLine command, by design: a hung original hangs the statusLine exactly as it would without the tap.
@@ -221,6 +223,12 @@ The open ones are to be handled in a follow-up change (not yet created). Found i
 54. Low, pre-existing: a wrapper whose original was re-quoted by hand is read with `shlex`, not as a shell reads it. For example `/bin/sh -c "echo \$HOME"` restores `echo \$HOME`, backslash included. The forms grid-fleet writes are not affected. Also: a trailing carriage return is stripped with the surrounding white space on restore, although to a shell it is part of the last argument, so `<wrapper>` followed by a CR restores the original without it. A CR elsewhere in the command also separates words for the recogniser, unlike in a shell.
 55. Security finding on the fix: `tapwatch.comment_hides_tap` judges only the first call. `#<wrapper>`, a newline, then a live wrapper that the presence check cannot see (text it cannot cut, or over 64 KiB) is reported as hidden, so `install --statusline` offers a wrap (behind its diff and `y`) and the tap then runs twice. Over 64 KiB this is new in `e6b0aa6` (before it, such a command counted as wrapped); with uncuttable text under 64 KiB the wrap was already offered at `a6c1948`. Suggested fix: do not report the call as hidden if the tap call also matches on a later line.
 56. Raised by both gates, cheap: the inline uninstall text (`UNINSTALL_INLINE_TAP`) says the next `collect` resumes watching, which is false for a command `collect` cannot see the tap in (see 44, 45). The text, with "still running", also fires on some broken or commented-out commands where the tap does not run, for example `(<wrapper>`. Suggested fix: a second fixed string, with no command text, for the commands `collect` cannot see, and the matching change to the `install-timers` delta.
+
+## Follow-ups from QA of `keep-highest-limit-figure` (57-59; all Low or informational; none fixed)
+
+57. Low: a stored `used_pct` above 1000 is never replaced by a lower one for the same `resets_at`, and the hub treats it as unusable, so that window shows `unknown` until reset or until `limits.json` is deleted. Values 101-1000 show as `100%` until reset. Suggested fix: treat values outside 0-1000 as unusable in `_clean_window`, for the payload and the stored file.
+58. Pre-existing: a deeply nested `limits.json` is never recovered from; the tap leaves it in place and `collect` exits with `RecursionError`. Needs write access to the state dir.
+59. Informational (follows R3): a snapshot with a bogus far-future `resets_at` is shown again once every other capture has expired. Delete that host's inbox file.
 
 ## Remote
 

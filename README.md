@@ -2,7 +2,7 @@
 
 A btop-style terminal dashboard for your Claude Code sessions across all your machines.
 
-**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop). The [missing statusLine tap warning](#missing-statusline-tap-warning) has passed its security review and a check on a real machine.**
+**Status: pre-alpha, public. Groups 1-8 are built and independently QA'd: the tracer bullet (collect, push, view), the subagent leaderboard and sparkline, the limits strip, and the timer and statusLine installers. The security review gate is GO and the public-readiness check (9.3) passed. Verified on real machines: `install --apply` and `install --statusline` (task 8.5), a fleet of six hosts reporting to one hub, a real limits capture (7.2), and the hub view in a real terminal (4.5). Not yet verified: the timers across sleep and reboot (8.1, parked until the maintainer next travels with a laptop). The [missing statusLine tap warning](#missing-statusline-tap-warning) has passed its security review and a check on a real machine. The [highest-figure rule for limits](#which-limits-figure-is-shown) has passed independent QA and is not yet checked on a real machine (tasks 5.2, 5.3).**
 The specs are in [`openspec/specs/`](openspec/specs/); the original plan is archived in [`openspec/changes/archive/2026-11-05-fleet-tracer-bullet/`](openspec/changes/archive/2026-11-05-fleet-tracer-bullet/).
 
 ## What it is
@@ -12,7 +12,7 @@ Running Claude Code on several machines gives no single view of the fleet. grid-
 - Sessions running on each machine, split busy / waiting / idle (idle is an open session sitting at the prompt).
 - Token usage: output tokens as the headline, input and cache tokens as a muted second line.
 - Which subagent types do the work over the last 7 days (the main session counts as an agent).
-- Your Max-plan 5-hour and 7-day limits, shown once per account, with the age of the capture.
+- Your Max-plan 5-hour and 7-day limits, shown once per account, with the age of the figure.
 
 A host that has not reported recently shows as grey `unknown`, never as zero. It shows "now" only: no history is stored in v1.
 
@@ -31,16 +31,19 @@ Synthetic example (80x24, invented host names and numbers):
 │ gamma unknown (never reported)                                               │
 │ total       2       1       1     412k     3.1M                              │
 ├ OUTPUT TOKENS / DAY (7d) ────┬─ SUBAGENTS (7d, invocations) ─────────────────┤
-│ ▅ ▅ ▆ █ ▇ ▄ ▃  max 700k      │  1 main             ███████████     38   900k │
-│ 10-15 ............ 10-21     │  2 core-researcher  ███             12   210k │
-│                              │  3 grid-backend-dev ██               7   150k │
+│ max 700k                     │  1 main             ███████████     38   900k │
+│       ▃  █  ▅                │  2 core-researcher  ███             12   210k │
+│ █  █  █  █  █                │  3 grid-backend-dev ██               7   150k │
+│ █  █  █  █  █  █  ▄          │  4 grid-qa-engineer █                4    90k │
+│ 15 16 17 18 19 20 21         │  5 Explore          █                3    40k │
 ├──────────────────────────────┴───────────────────────────────────────────────┤
 │ q quit   r refresh                                        1 of 3 hosts fresh │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- The token chart fills the height of the subagent list beside it: one column per day, labelled with the day of the month. `max <value>` is the largest day; it follows the title when the column is wide enough. With only two rows to spare it is a single row of bars with the first and last date, and below 72 columns it is left out.
 - The hosts table spaces its columns by terminal width: the compact layout above below 100 columns, wider gaps and cells from 100, and wider again from 140.
-- `beta` is stale (its file is older than 2 x its interval) and is left out of the totals, the leaderboard and the sparkline. Its limits are still used: the limits strip shows the newest capture per window per account, whichever host made it, labelled `as of <age> ago`.
+- `beta` is stale (its file is older than 2 x its interval) and is left out of the totals, the leaderboard and the sparkline. Its limits are still used: any host's capture can supply a limits bar, whether the host is fresh or stale (see [Which limits figure is shown](#which-limits-figure-is-shown)).
 - `gamma` is listed in `view.expected_hosts` but has never reported.
 - A fresh host whose statusLine tap has disappeared gets an extra line, `statusLine tap missing`, under its row (see [Missing statusLine tap warning](#missing-statusline-tap-warning)). It is the only snapshot warning the view shows. When the hosts do not all fit, such a host drops its `in+cache` line to make room.
 
@@ -90,7 +93,7 @@ Path: `~/.config/grid-fleet/config.json` (`$XDG_CONFIG_HOME/grid-fleet/config.js
 ```
 
 - `host_name`: how this machine appears. Default is the short hostname. Characters outside `A-Za-z0-9._-` become `_`; at most 64 characters.
-- `account`: label for the Claude plan. Hosts sharing one plan use the same label. The label is yours; it is not read from Claude. The hub shortens labels to 32 ASCII characters; `install --account` refuses anything longer or non-ASCII.
+- `account`: label for the Claude plan. Hosts sharing one plan use the same label, and hosts on different accounts must not share one: their figures would be mixed, and nothing detects it. The label is yours; it is not read from Claude. The hub shortens labels to 32 ASCII characters; `install --account` refuses anything longer or non-ASCII.
 - `hub`: an ssh host alias from the spoke's own `~/.ssh/config`, or `"local"` on the hub itself. Required for `push`; `collect` and `view` work without it.
 - `interval_s`: one of 300, 600, 900 (default 600). The hub calls a host stale after twice this.
 - `view.expected_hosts`: host names that must appear; one with no snapshot shows `unknown (never reported)`.
@@ -186,8 +189,36 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
 Limits capture:
 
 - The tap passes its stdin to your original statusLine command unchanged and returns its stdout and exit code unchanged. Your environment is passed through.
-- It records only `captured_at`, and per window `used_pct` and `resets_at`, to `limits.json` in the state dir (mode 0600). It never stores the rest of the payload.
+- It records only per window `used_pct`, `resets_at` and `captured_at`, plus one file-level `captured_at` (the newest of the windows), to `limits.json` in the state dir (mode 0600). Capture times come from the host clock. It never stores the rest of the payload.
+- A payload does not always replace what is stored: an idle session can redraw its statusLine with old figures. See the next section.
 - `rate_limits` appear only for Pro/Max, and only after a session's first API response. Until then the view shows `unknown` for that window. It does not show 0%.
+
+## Which limits figure is shown
+
+Usage within one limit window is assumed only to rise, so for one reset time a lower figure is treated as stale, however recently it was sent. Each window (5h, 7d) is judged separately.
+
+On one host (the tap):
+
+- A lower percentage for the same `resets_at` is ignored. The stored figure keeps its `captured_at`.
+- A window that has already reset never replaces a stored one that has not.
+- Anything else in the payload is stored, including a lower figure with a different `resets_at`.
+- Two taps running at the same instant are not locked against each other: the last writer wins, until the higher figure is reported again.
+
+Across the hosts of one account (the view):
+
+- A window that has not reset beats one that has.
+- If the remaining captures have different reset times, the most recently captured one picks the reset time. Reset times must match exactly to count as the same.
+- Among captures with that reset time, the highest percentage is shown.
+- `as of <age> ago` is the age of the newest capture that reported the figure shown. Another host may have sent a lower figure more recently.
+
+When a figure is too high:
+
+- A real drop inside a window (for example after a plan change or a correction by the provider) is not shown until the window resets, or a capture with a different reset time arrives.
+- To clear it sooner, delete `limits.json` from the state dir of every host that holds the figure. For a host that no longer pushes, delete its `<host>.json` from the hub inbox too. The hub sees the change at each host's next tick, and a cleared host reports no limits until one of its sessions sends them again.
+- The figure comes back if a session that still holds it redraws its statusLine.
+- A stored percentage far outside the normal range (above 1000) is never replaced for its reset time and shows as `unknown`; clear it the same way (`TODO.md` follow-up 57).
+
+Mixed versions: the rule on one host needs that spoke updated, and the rule across hosts needs the hub updated. Either order works. An older hub still shows the most recently captured snapshot.
 
 ## Missing statusLine tap warning
 
@@ -246,7 +277,7 @@ Details: [`design.md`](openspec/changes/archive/2026-11-05-fleet-tracer-bullet/d
 ## Claude Code versions
 
 - The collector depends on Claude Code's on-disk layout, which is undocumented.
-- Tested version list: 2.1.304, 2.1.305, 2.1.311, 2.1.318 and 2.1.336 (the versions the layout and `claude agents --json` were verified on).
+- Tested version list: 2.1.304, 2.1.305, 2.1.311, 2.1.318, 2.1.333 and 2.1.336 (the versions the layout and `claude agents --json` were verified on).
 - Any other version still collects. The snapshot gets a warning `claude <version> not in tested versions`. The warning is in `snapshot.json` and the pushed snapshot; the view does not display it (the only warning it shows is `statusLine tap missing`).
 - If `claude` is not found (it is often missing from the PATH of a non-interactive shell), `sessions` is `unknown` and the snapshot carries a warning. Put `claude` on the `PATH` before running `install`, or set `GRID_FLEET_CLAUDE_BIN`.
 
@@ -258,7 +289,7 @@ What leaves each machine, in every snapshot pushed to the hub:
 - Session counts: busy, waiting, idle, other, total.
 - Token totals: output, input, cache-creation and cache-read, for 24 hours, 7 days and per UTC day.
 - Subagent type names with invocation counts and output tokens, for the last 7 days. That includes the built-in type names AND any custom agent type names you have defined. A custom name can carry project or customer wording. grid-fleet does not filter these. If that matters to you, rename or avoid sensitive agent names.
-- Limits: used percentage and reset time for the 5-hour and 7-day windows, and when they were captured.
+- Limits: used percentage and reset time for the 5-hour and 7-day windows, and when each was captured.
 - The Claude Code version, the collection time and interval, and short warning strings that contain no paths and no transcript text. That includes the two fixed strings `statusLine tap missing` and `statusLine tap check failed`, with no path, count or command text.
 
 What never leaves the machine, in any snapshot, whatever the config:
