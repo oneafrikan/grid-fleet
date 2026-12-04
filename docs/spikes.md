@@ -440,3 +440,86 @@ freshly started `view` rendered in a throwaway terminal session, not a long-runn
 - Cleanup: 3 backups deleted (2 from the check, 1 from the installer).
 
 Verdict: PASS. The line was seen and was seen to clear.
+
+## Verification of Claude Code 2.1.319 and 2.1.333 (2026-12-04)
+
+Real Claude directories, read-only. Throwaway scripts piped over ssh, not in the repo. Field names,
+types and counts only. Neither version was added to the tested list.
+
+The collector was run differently from the 2.1.336 check: the scan, summary and session functions of
+`sources_claude.py` (at `fe21a88`) were executed in memory with the offset cache held in memory, so
+nothing was written on the hosts. The `collect` command itself, the snapshot builder and the
+statusLine tap check were not run, and no settings file was opened.
+
+### 2.1.319 (two macOS hosts, system Python 3.9.6)
+
+Both CLIs reported 2.1.319.
+
+| Measure | Host 1 | Host 2 |
+|---|---|---|
+| `claude agents --json` | exit 0, 0.19 s, empty list | exit 0, 0.16 s, empty list |
+| `*.jsonl` files, all ages | 52 | 5 |
+| `*.jsonl` files modified in last 8 days (any version) | 0 | 0 |
+| Age of the newest `.jsonl` | 10.9 days | 28.8 days |
+| Transcripts with lines whose `version` is 2.1.319 | 1 main, 0 subagent | 0 |
+| Assistant usage lines on 2.1.319 | 1 | 0 |
+
+- The one usage line is a `<synthetic>` placeholder with all four token counts zero. It had a string
+  `message.id`, a `...sssZ` timestamp, int token counts, and the same `usage` key names as 2.1.304,
+  2.1.310, 2.1.311 and 2.1.318 on that host.
+- Collector functions: 0 files matched the 8-day window on both hosts, all totals zero, no scan
+  warnings. This exercises nothing of 2.1.319.
+
+Not verified on 2.1.319:
+
+- The `agents --json` row shape (`kind`, `status`, `pid`): there were no rows.
+- `message.usage` from a real API response.
+- Subagent transcript paths, `agent-<id>.meta.json` and `agentType`: no subagent transcript.
+- The duplicate rule (2.3): one line of zeros tests nothing.
+- Token totals against an independent recount: no file in the window.
+
+Verdict:
+
+- NOT VERIFIED (too little data). 2.1.319 not added. Nothing seen contradicts the layout.
+
+### 2.1.333 (one Linux host)
+
+`claude agents --json` (CLI 2.1.333):
+
+- Exit 0, 0.22 s, a JSON list of 1 row.
+- The row had `kind` (str), `status` (str), `pid` (int), plus `cwd`, `name`, `sessionId` (str) and
+  `startedAt` (int). It was `interactive`, `idle`, with a live pid.
+- Not seen: a `busy`, `waiting` or `background` row.
+
+Transcripts with lines whose `version` is 2.1.333 (6 files, all main, none also holding another
+version; 41 assistant usage lines; main sessions 0.45 to 0.84 MB):
+
+- Paths are `<project>/<session>.jsonl`. Among all 20 files modified in the last 8 days (any version)
+  there were 9 main and 11 subagent paths and no other shape.
+- Only `assistant` lines carried `message.usage`. All 41 had a string `message.id`, a `...sssZ`
+  timestamp and four int token counts. None was a `<synthetic>` placeholder.
+- The set of `usage` key names equals that of every other version with usage lines on this host
+  (2.1.289 to 2.1.332), including the already tested 2.1.311.
+- No line type appears on 2.1.333 that other versions on this host lack.
+- 0 unparseable lines.
+- Duplicate rule (2.3): rule (b) equals rule (c) in all 6 files (output tokens: every line 26,526;
+  rule (b) 12,778; rule (c) 12,778).
+
+Collector functions on the same corpus (all versions in the window):
+
+- Cold 0.22 s, warm under 0.01 s, no scan warnings, 20 files matched, all 6 of the 2.1.333 files
+  among them. The only version warning was the expected `not in tested versions`.
+- `tokens.last_7d` (all four fields) equals an independent rule (c) recount of the same consumed bytes.
+
+Not verified on 2.1.333:
+
+- Subagent transcript paths, `agent-<id>.meta.json` and `agentType`: no subagent transcript holds a
+  2.1.333 line. None of the 6 sessions has a `subagents` directory, and their lines show no sidechain
+  or `agentId` marker, so no sign that a subagent ran in them. The 11 subagent paths above belong to
+  other versions.
+
+Verdict:
+
+- INCOMPLETE. Everything that could be checked matched, but the subagent half of the layout (the
+  leaderboard, and subagent token totals) had no 2.1.333 data. 2.1.333 not added.
+- To finish: re-check once a 2.1.333 session on some host has run a subagent.
