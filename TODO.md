@@ -28,7 +28,7 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 8.1 PARKED (maintainer, 2026-11-05): timers across sleep and reboot; the maintainer will run it when they next travel with a laptop and report back. Left unticked in the archived `tasks.md`.
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
-- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`; the later test-isolation commits have not been run on 3.9. 6.1 security review done (round 2: PASS, no Critical/High/Medium). Open: 6.2 HUMAN real-machine check (runbook below), then archive. Follow-up 50 BLOCKS the archive.
+- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`; the later test-isolation commits have not been run on 3.9. 6.1 security review done (round 2: PASS, no Critical/High/Medium). 6.2 real-machine check done 2026-12-04, run by Claude (the main session) at the maintainer's explicit request although marked HUMAN (see `docs/spikes.md`). Open: archive. Follow-up 50 BLOCKS the archive.
 
 ## How to run it
 
@@ -64,7 +64,7 @@ Standing rules:
 
 Done and removed from this list: 9.4 archive (2026-11-05), 2.1 `CLAUDE_CONFIG_DIR` sub-check, 2.8 timing, Group 5 checkpoint, 7.2 real observation and 8.5 (all 2026-11-05), 4.5 colours and resize check, 9.3 public-readiness gate and the public flip (both 2026-11-05).
 
-## 6.2 runbook: missing statusLine tap (HUMAN, `warn-missing-statusline-tap`, open)
+## 6.2 runbook: missing statusLine tap (HUMAN, `warn-missing-statusline-tap`, done 2026-12-04, run by Claude, the main session, at the maintainer's explicit request)
 
 Pass: the line is seen on the hub, and is seen to clear. Run after 6.1 is GO and the change is on `main`.
 
@@ -212,10 +212,10 @@ To be handled in a follow-up change (not yet created). Found in review of `warn-
 45. Low: commands the splitter cannot judge (a heredoc containing an apostrophe, `$'..'` quoting, over 64 KiB, deeper quoting than `MAX_DEPTH`) are treated by `install --statusline` as having no tap, unless the strict recogniser finds the wrapper at the head. `collect` reports an over-length command as "check failed" and the others as "missing".
 46. Low: textual mentions count as installed, for example after `echo` or after `||`, so a tap lost that way is not reported and `install --statusline` says already wrapped. The textual check is accepted in the change's `design.md` (R12).
 47. Low, needs a maintainer decision and a spec delta: an unusable record file silently drops the watched paths. `read_record` returns none, `collect` adds no warning for the record itself, and the next write replaces the file. `design.md` R1 currently specifies "counts as empty".
-48. Low: the number of record entries is not capped (only the 64 KiB file size on read), and `collect` probes every one.
+48. Low: the number of record entries is not capped (only the 64 KiB file size on read), and `collect` probes every one. `_write_record` has no size check either, so it can write a record over 64 KiB that then reads as unusable (see 47).
 49. Low: for `#/path ... tap --` with no space after `#`, `collect` warns "missing" (a comment) but `install --statusline` says already wrapped (`shlex.split` in `_tap_words` does not treat `#` as a comment).
-50. BLOCKS ARCHIVE of `warn-missing-statusline-tap`. Pre-existing: the strict recogniser (`_tap_words`) also accepts glued forms such as `x;<wrapper>`, and uninstall rewrites the whole command, dropping what was glued on. The change's `install-timers` spec delta says restoring rewrites a command only when the tap wrapper is the command itself, which is inaccurate for these. Fix the code or reword the delta BEFORE the change is archived.
-51. Low, pre-existing: the uninstall refusal for a wrapper with an unrecognised tail prints the whole `statusLine` command to the terminal (`_original_from_tap` in `grid_fleet/install.py`, around line 610). It can hold secrets.
+50. BLOCKS ARCHIVE of `warn-missing-statusline-tap`. Pre-existing: the strict recogniser (`_tap_words`) also accepts glued forms such as `x;<wrapper>`, and uninstall rewrites the whole command, dropping what was glued on. It also accepts the commented-out `#/path ... tap --` form (49), and uninstall rewrites that too when the tail is one grid-fleet writes (empty, or `/bin/sh -c <original>`), behind its diff and `y`. The change's `install-timers` spec delta says restoring rewrites a command only when the tap wrapper is the command itself, which is inaccurate for both. Fix the code or reword the delta BEFORE the change is archived.
+51. Low, pre-existing: the uninstall refusal for a wrapper with an unrecognised tail prints the whole `statusLine` command to the terminal (`_original_from_tap` in `grid_fleet/install.py`, around line 610). The same refusal also prints the config's saved `statusline_original`, when there is one (`plan_statusline_restore`). Both can hold secrets.
 52. Low, pre-existing: `_show` in `grid_fleet/install.py` passes raw DEL and C1 characters through to the terminal (`json.dumps` with `ensure_ascii=False` escapes neither).
 
 ## Remote

@@ -418,3 +418,25 @@ Verdict:
 - statusLine observation (reported by the requester of this check, not re-captured during it): a payload
   on 2.1.336 carried `rate_limits.seven_day` and no `five_hour`. Same as 7.2; the statusLine docs say
   each window may be independently absent.
+
+## 6.2 missing statusLine tap on a real machine (2026-12-04, `warn-missing-statusline-tap`)
+
+Run by Claude (the main session) at the maintainer's explicit request, although the task is marked
+HUMAN. One macOS spoke (timer installed, tap wrapping a pre-existing statusLine command) and the hub,
+checkouts fast-forwarded to `14892b8`. Recorded from that session's observations. Hub checks used a
+freshly started `view` rendered in a throwaway terminal session, not a long-running one.
+
+- Baseline, 1 tick after the upgrade: record lists the settings file, 0 tap warnings, no line on the hub.
+- Tap replaced: both files backed up, then a script set `statusLine.command` to `echo tap-test` (no
+  editor) and verified no other key changed.
+- 1 timer tick later: snapshot carries `statusLine tap missing`, the hub shows the line under that 1
+  host only, the setting still reads `echo tap-test`.
+- `install --statusline` under a pseudo-terminal: diff showed before `echo tap-test`, after the tap
+  wrapping it; a script sent `y` after checking that.
+- 1 tick later: 0 tap warnings, no line.
+- Restore: only `statusLine.command` / `statusline_original` differed; both files restored byte for
+  byte. `install --statusline` reported already wrapped and asked nothing.
+- Snapshot taken after the restore: 0 tap warnings, no line on the hub.
+- Cleanup: 3 backups deleted (2 from the check, 1 from the installer).
+
+Verdict: PASS. The line was seen and was seen to clear.
