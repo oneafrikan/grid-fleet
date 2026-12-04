@@ -79,6 +79,7 @@ Before you start:
 - `ls "$S".6-2-backup-*`: should find nothing. A file there is left from an unfinished run: restore from the oldest one first (step h, with `SB` and `CB` set to that run's files).
 - On macOS use `/usr/bin/python3` for every `bin/grid-fleet` command below.
 - `settings.json` can hold secrets: the backups made here do too. Delete them at the end.
+- Never paste `diff` output or file contents into a report, issue or commit: they can hold secrets. Report pass/fail per step only.
 
 a. Upgrade the clone on the spoke and on the hub (`git pull` in each). No re-install, new dependency or config change.
    - Quit (`q`) and restart any `grid-fleet view` that is already running: it keeps running the old code.
