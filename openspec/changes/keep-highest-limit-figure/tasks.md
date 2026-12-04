@@ -31,8 +31,8 @@ Files: `grid_fleet/hub.py`, `tests/test_limits_view.py`, `tests/test_hub.py`. Ac
 
 Files: `README.md`, `CLAUDE.md`. Acceptance: docs match the built behaviour. Needs groups 2 and 3.
 
-- [ ] 4.1 README: replace "newest capture per window" with the selection rule; describe `as of`, the per-window `captured_at` in `limits.json` and the snapshot, that one account label means one account, how to clear a stored figure and why it can return; verify each claim against the code
-- [ ] 4.2 CLAUDE.md: note the change and its status; verify with a grep for statements the change makes stale
+- [x] 4.1 README: replace "newest capture per window" with the selection rule; describe `as of`, the per-window `captured_at` in `limits.json` and the snapshot, that one account label means one account, how to clear a stored figure and why it can return; verify each claim against the code
+- [ ] 4.2 CLAUDE.md: note the change and its status; verify with a grep for statements the change makes stale (left open: another agent held `CLAUDE.md` while this change was built)
 
 ## 5. Gates
 

@@ -29,6 +29,7 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
 - [x] Change `warn-missing-statusline-tap` (archived 2026-12-04, maintainer sign-off; follow-ups 53, 55 and 56 left for later): groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`. 6.1 security review done (round 2: PASS, no Critical/High/Medium). 6.2 real-machine check done 2026-12-04, run by Claude (the main session) at the maintainer's explicit request although marked HUMAN (see `docs/spikes.md`). Follow-up 50, which blocked the archive, is fixed together with 49. First review of that fix at `a6c1948`: QA BLOCK, security PASS with two Lows. After the fix round: QA PASS and security PASS at `853fb55`; 901 tests OK (1 skipped) on Linux and on macOS Python 3.9.6 (QA's runs).
+- [ ] Change `keep-highest-limit-figure` (built on branch `feat/keep-highest-limit`, not merged): a stale lower limits figure no longer replaces a higher one for the same reset time, on one host (tap) or across hosts (hub). Decisions R1-R10 in its `design.md`. Author's own tests only: 933 tests OK (1 skipped) on Linux, Python 3.12.3 and 3.14. NOT run on Python 3.9 (35 files only parsed with the 3.9 grammar). Tap latency on Linux 3.12.3, idle: added p95 14.0-16.3 ms (50 ms bound); not measured on the macOS reference machine. Open: README is done, `CLAUDE.md` not updated (task 4.2), independent QA (5.1), HUMAN checks 1.1, 1.3, 5.2, 5.3, merge, archive.
 
 ## How to run it
 
@@ -175,7 +176,7 @@ Parked by the maintainer 2026-11-05: to be run on the next laptop trip, result r
 19. A subagent whose meta file says `agentType` `main` or `unknown` merges into the `main` or `unknown` leaderboard bucket.
 20. Hub account labels are cut to 32 ASCII characters, so near-identical long labels can merge into one limits block. `install --account` refuses labels the hub would rewrite; a hand-edited config can still hold one.
 21. No warning when `limits.json` is corrupt or unreadable: `limits` is `null` and the view shows `unknown`. Consider a `limits file unreadable` warning.
-22. Limits carry one `captured_at` for both windows, so the capture age can understate the age of a window that was absent from the latest payload. Consider per-window capture times if this matters.
+22. FIXED (change `keep-highest-limit-figure`, not yet merged): limits carried one `captured_at` for both windows, so the capture age could understate the age of a window that was absent from the latest payload. Each window now has its own `captured_at`. An older hub, and a spoke not yet updated, behave as before.
 23. The `.claude/` OpenSpec scaffold exists in git history (commit "openspec init"). Kept (maintainer decision); it is gitignored and untracked now.
 24. `settings.json` backups from `install --statusline` and `--uninstall` accumulate unpruned next to the file. They can hold secrets (README Security model). S4: their mode is the original's mode capped at 0600.
 25. The tap applies no timeout to the original statusLine command, by design: a hung original hangs the statusLine exactly as it would without the tap.
