@@ -22,10 +22,10 @@ Files: `grid_fleet/limits.py`, `tests/test_limits.py`. Acceptance: every scenari
 
 Files: `grid_fleet/hub.py`, `tests/test_limits_view.py`, `tests/test_hub.py`. Acceptance: every scenario in `specs/hub-view-tui/spec.md` has a passing test. Needs group 1; independent of group 2.
 
-- [ ] 3.1 Write failing tests first for the new scenarios, using synthetic snapshots with and without per-window times
-- [ ] 3.2 Replace the "greatest `captured_at`" choice with the rule in `design.md` R3 and R5, and update the docstrings of `LimitWindow`, `_pick_window` and `build_limits`; verify the tests pass
-- [ ] 3.3 Rewrite existing tests that pin "newest capture beats a higher figure for the same reset time" (for example the fresh-host-beats-stale-host case); list each changed test in the PR
-- [ ] 3.4 Verify hostile per-window values (text, boolean, negative, huge, future-dated) neither crash the view nor win
+- [x] 3.1 Write failing tests first for the new scenarios, using synthetic snapshots with and without per-window times
+- [x] 3.2 Replace the "greatest `captured_at`" choice with the rule in `design.md` R3 and R5, and update the docstrings of `LimitWindow`, `_pick_window` and `build_limits`; verify the tests pass
+- [x] 3.3 Rewrite existing tests that pin "newest capture beats a higher figure for the same reset time" (for example the fresh-host-beats-stale-host case); list each changed test in the PR (changed: `test_fresh_host_with_a_newer_capture_still_beats_a_stale_one` is now `test_stale_hosts_older_higher_figure_beats_a_fresh_hosts_newer_one`; `test_three_hosts_one_account_latest_capture_wins` is now `test_three_hosts_one_account_highest_figure_wins`)
+- [x] 3.4 Verify hostile per-window values (text, boolean, negative, huge, future-dated) neither crash the view nor win
 
 ## 4. Docs
 

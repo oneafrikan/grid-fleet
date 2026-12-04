@@ -23,7 +23,7 @@ from unittest import mock
 
 from helpers.claude_tree import SYNTH_CWD, SYNTH_SESSION_NAME
 
-from grid_fleet import limits
+from grid_fleet import hub, limits
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(REPO, "bin", "grid-fleet")
@@ -446,6 +446,33 @@ class TestStalePayloads(TapBase):
             "used_percentage": 5, "resets_at": self.WEEK, "captured_at": 1}}}).encode()
         self.tap(data, env=self.at(NOW))
         self.assertEqual(self.read()["seven_day"], self.window(5, self.WEEK, NOW))
+
+
+class TestTapToHub(TapBase):
+    """The observed fault across two hosts: real tap and reader on each, then the hub's choice."""
+
+    WEEK = NOW + 500000
+
+    def host(self, name, pct, when):
+        """One host with its own state dir: tap one payload, return its hub entry."""
+        env = self.env(GRID_FLEET_STATE_DIR=os.path.join(self.work, name), GRID_FLEET_NOW=str(when))
+        self.tap(payload(seven=(pct, self.WEEK)), env=env, command=["true"])
+        from grid_fleet import config as cfg
+        section = limits.read_limits(cfg.load_config(env))
+        return hub.Entry(name=name, mtime=when,
+                         snapshot={"schema": 1, "account": "default", "limits": section})
+
+    def test_observed_case_across_two_hosts(self):
+        # 13% on one host, 6% on another two seconds later, same weekly reset time.
+        entries = [self.host("alpha", 13, NOW), self.host("beta", 6, NOW + 2)]
+        w = hub.build_limits(entries, NOW + 2)[0].seven_day
+        self.assertEqual((w.pct, w.age_s, w.resets_at), (13.0, 2, self.WEEK))
+
+    def test_a_kept_figure_reaches_the_hub_with_its_own_age(self):
+        self.host("alpha", 13, NOW)
+        entry = self.host("alpha", 6, NOW + 600)  # stale redraw on the same host
+        w = hub.build_limits([entry], NOW + 600)[0].seven_day
+        self.assertEqual((w.pct, w.age_s), (13.0, 600))
 
 
 class TestOrderingAndSignals(TapBase):

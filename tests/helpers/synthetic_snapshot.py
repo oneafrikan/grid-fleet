@@ -46,9 +46,13 @@ def tokens_window(output=0, input=0, cache_creation=0, cache_read=0) -> dict:
     }
 
 
-def limit_window(used_pct, resets_at) -> dict:
-    """One limits window exactly as the snapshot-collect / limits-capture specs shape it."""
-    return {"used_pct": used_pct, "resets_at": resets_at}
+def limit_window(used_pct, resets_at, captured_at=None) -> dict:
+    """One limits window exactly as the snapshot-collect / limits-capture specs shape it.
+    `captured_at` is the window's own capture time; left out for an older spoke's shape."""
+    out = {"used_pct": used_pct, "resets_at": resets_at}
+    if captured_at is not None:
+        out["captured_at"] = captured_at
+    return out
 
 
 def make_limits(captured_at: int = COLLECTED_AT, five_hour=None, seven_day=None) -> dict:
