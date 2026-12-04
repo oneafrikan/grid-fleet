@@ -1292,6 +1292,50 @@ class TestRecordOnUninstall(TapRecordCase):
         self.assert_stops_watching(True)
         self.assertEqual(_readb(self.settings), before)
 
+    def assert_says_the_tap_is_inside(self, out, err):
+        self.assertIn("  statusLine: %s\n" % install.UNINSTALL_INLINE_TAP, out)
+        self.assertNotIn("not wrapped", out)
+        for piece in ("synth-hud", "--chain", "synth-statusline", PY, SCRIPT, "/bin/sh"):
+            self.assertNotIn(piece, out + err)
+
+    def test_uninstall_says_an_inline_tap_is_still_running(self):
+        for phrase in ("inside another command", "still running", "by hand", "next collect",
+                       "collect's own"):
+            self.assertIn(phrase, install.UNINSTALL_INLINE_TAP)
+        wrapper = install.tap_command(PY, SCRIPT, None)
+        for command in (self.inline_command(), wrapper + "; true", "synth-hud; " + wrapper):
+            for only_statusline in (True, False):
+                with self.subTest(command=command, only_statusline=only_statusline):
+                    before = self.set_command(command)
+                    tapwatch.add(self.state, self.settings)
+                    rc, out, err = self.uninstall(only_statusline)
+                    self.assertEqual(rc, 0, err)
+                    self.assert_says_the_tap_is_inside(out, err)
+                    self.assertEqual(_readb(self.settings), before)
+                    self.assertEqual(self.record(), (tapwatch.OK, []))
+                    # As the text says: collect's own file is watched again.
+                    self.assertEqual(self.tap_warnings(), [])
+                    self.assertEqual(self.record().paths, [self.settings])
+
+    def test_uninstall_says_so_even_when_nothing_is_recorded_or_confirmed(self):
+        before = self.set_command(self.inline_command())
+        rc, out, err = self.uninstall(only_statusline=True, tty=False)
+        self.assertEqual(rc, 0, err)
+        self.assert_says_the_tap_is_inside(out, err)
+        self.assertIn("nothing to remove", out)
+        self.assertEqual(_readb(self.settings), before)
+        tapwatch.add(self.state, self.settings)
+        rc, out, err = self.uninstall(only_statusline=True, answer="n")
+        self.assertNotEqual(rc, 0)
+        self.assert_says_the_tap_is_inside(out, err)
+
+    def test_uninstall_of_a_commented_out_tap_says_not_wrapped(self):
+        self.set_command("synth-hud # " + install.tap_command(PY, SCRIPT, None))
+        rc, out, _err = self.uninstall(only_statusline=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("not wrapped", out)
+        self.assertNotIn(install.UNINSTALL_INLINE_TAP, out)
+
     def assert_uninstall_leaves_record(self, **kw):
         settings, record = _readb(self.settings), self.record_bytes()
         rc, _out, _err = self.uninstall(**kw)

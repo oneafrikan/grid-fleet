@@ -176,6 +176,7 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
   - A confirmed restore also removes the settings file from the tap record, so an intentional uninstall never warns.
   - With nothing to restore but the file still watched (the tap was replaced or removed), the plan says grid-fleet will stop watching it. That needs the same TTY and `y`, and changes only the record.
   - Declining, having no TTY or a refused restore leaves the record as it was.
+  - If the tap call is inside another command, it is not rewritten. The plan says it is still running and must be removed by hand, and that the next `collect` watches the file again if it is `collect`'s own settings file.
 - `--statusline --uninstall`: restores only the statusLine (and updates the record the same way).
 - If the tap record cannot be written, `--statusline` and `--uninstall` print a fixed error and exit 1. A `statusLine` change already made stays in place. Fix the state directory and run the same command again.
 - Exit codes: 0 ok or plan printed, 1 refused or failed, 2 bad usage (such as an invalid interval).

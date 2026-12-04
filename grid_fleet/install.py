@@ -537,6 +537,12 @@ SETTINGS_FILE = tapwatch.SETTINGS_FILE
 RECORD_WRITE_FAILED = ("grid-fleet install: could not write the statusLine tap record in the "
                        "state directory; any statusLine change already made stays in place. "
                        "Fix the state directory, then run the same command again\n")
+# Uninstall of a tap that is part of a larger command. Fixed text: the command is another
+# tool's and can hold secrets, so none of it is printed.
+UNINSTALL_INLINE_TAP = (
+    "the tap call is inside another command, which grid-fleet does not rewrite. It is still "
+    "running and must be removed from statusLine by hand. While it is there, the next "
+    "collect resumes watching the file if it is collect's own settings file")
 BACKUP_INFIX = ".grid-fleet-backup-"
 CONFIG_KEY = "statusline_original"
 # /bin/sh is what Claude Code's own command runner uses (node's default shell), so
@@ -806,8 +812,12 @@ def plan_statusline_restore(path: str, saved: Optional[str]) -> StatuslineEdit:
     except InstallError:  # a shape we could never have written: not ours, leave it
         sl, current = None, None
     if current is None or not is_tap_command(current):
-        return StatuslineEdit("noop", "statusLine is not wrapped by grid-fleet; nothing to "
-                              "restore", path, raw, None, current, current, "", None)
+        # Still never rewritten (the strict recogniser decides that), but "not wrapped"
+        # would be wrong for a command the presence check sees the tap in.
+        message = ("statusLine is not wrapped by grid-fleet; nothing to restore"
+                   if current is None or not tapwatch.command_has_tap(current)
+                   else UNINSTALL_INLINE_TAP)
+        return StatuslineEdit("noop", message, path, raw, None, current, current, "", None)
     try:
         try:
             original = _original_from_tap(current)
