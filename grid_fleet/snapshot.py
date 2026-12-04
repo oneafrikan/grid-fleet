@@ -17,6 +17,10 @@ snapshot is older than interval_s; design.md "Staleness"):
         collect + write_snapshot; returns the snapshot. Raises OSError on write failure.
     snapshot_path(config) -> str
 
+`warnings` may also carry one of tapwatch's fixed strings when the statusLine tap has
+gone from a settings file it was installed into (see tapwatch.py, which looks at one
+settings field and nothing else).
+
 `limits` is read from the local limits.json the statusLine tap writes (None when
 never captured). `tokens.by_day` and `agents.last_7d` (the subagent leaderboard)
 both fall out of the same hourly buckets, so they come from the one scan and are
@@ -34,6 +38,7 @@ from typing import Callable, List
 from grid_fleet import config as cfg
 from grid_fleet import limits as limits_mod
 from grid_fleet import sources_claude
+from grid_fleet import tapwatch
 
 SCHEMA = 1
 AGENT = "claude"
@@ -73,6 +78,10 @@ def collect(config, opener: Callable = open) -> dict:
         else:
             tokens = sources_claude.summarize_tokens(scan.entries, now)
             agents = sources_claude.summarize_agents(scan.entries, now)
+
+    # Is the limits tap still where it was installed? Read-only on settings files, adds
+    # fixed strings only and never raises (it may update grid-fleet's own record).
+    warnings.extend(tapwatch.collect_warnings(config))
 
     return {
         "schema": SCHEMA,

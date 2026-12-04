@@ -7,3 +7,7 @@ import sys
 _here = os.path.dirname(os.path.abspath(__file__))
 if _here not in sys.path:
     sys.path.insert(0, _here)
+
+# `unittest tests.<module>` starts here, so the isolation guard is installed here too.
+# Not optional: without it a test can reach the real user's settings and scheduler.
+import helpers  # noqa: E402,F401

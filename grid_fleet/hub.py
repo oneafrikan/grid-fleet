@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import Iterable, List, Optional, Tuple
 
 from grid_fleet.config import DEFAULT_INTERVAL_S, sanitize_host_name
+from grid_fleet.tapwatch import WARN_TAP_MISSING  # the wire string, shared with collect
 
 # Files above this are skipped unread (a snapshot is a few KiB; this is a safety cap).
 MAX_FILE_BYTES = 256 * 1024
@@ -167,6 +168,8 @@ class HostState:
     out_7d: Optional[int] = None
     cache_24h: Optional[int] = None  # input + cache_creation + cache_read (muted line)
     cache_7d: Optional[int] = None
+    # True only for a FRESH host whose snapshot warns that its statusLine tap is gone.
+    tap_missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -375,6 +378,13 @@ def _cache(window: Optional[dict]) -> Optional[int]:
     return sum(parts)
 
 
+def _tap_missing(snapshot: dict) -> bool:
+    """Did collect report a lost statusLine tap? Only an exact match of the one fixed string
+    in a `warnings` LIST counts; every other warning, and its text, stays in the file."""
+    warnings = snapshot.get("warnings")
+    return isinstance(warnings, list) and WARN_TAP_MISSING in warnings
+
+
 def _host_state(entry: Entry, now: int) -> HostState:
     interval = _interval(entry.snapshot)
     # Clamp: a file stamped in the future (hub clock stepped back) is fresh, age 0.
@@ -397,6 +407,7 @@ def _host_state(entry: Entry, now: int) -> HostState:
         out_7d=_count(w7.get("output")) if w7 else None,
         cache_24h=_cache(w24),
         cache_7d=_cache(w7),
+        tap_missing=_tap_missing(snap),
     )
 
 

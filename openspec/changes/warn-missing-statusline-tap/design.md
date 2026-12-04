@@ -58,7 +58,7 @@ Limitations (accepted, to stay documented):
 
 Decided: split `statusLine.command` into shell words and look for a word with basename `grid-fleet` followed by `tap` and `--`; repeat inside any word that itself contains whitespace, to a small fixed depth. A command that cannot be split counts as missing.
 
-- This is looser than the install/restore recogniser, which only accepts the wrapper at the head. The writing paths keep the strict one; do not loosen them.
+- This is looser than the install/restore recogniser, which only accepts the wrapper at the head. The writing paths keep the strict one; do not loosen them. Amended by R9 for one no-op decision in `install --statusline`.
 - Covers wrappers that carry the tap inline.
 - Does not cover indirect chaining: a wrapper script, file or variable that holds the old command. Those warn although limits still flow (false positive, accepted).
 - Way out for a false positive: `grid-fleet install --statusline --uninstall`, confirm "stop watching". That host is then unwatched until the tap is visible in `settings.json` again.
@@ -74,6 +74,11 @@ Decided:
 - Takes `statusLine.command` from the parsed object and drops the rest. `settings.json` can hold secrets.
 - Never writes `settings.json`. Repair stays a human running `install --statusline`, with its existing diff and confirmation.
 - Lives in a new module (for example `grid_fleet/tapwatch.py`) that does not import `install`. The tap's import set is unchanged.
+
+Implementation bounds, added while building R4 and not yet reviewed by the maintainer:
+- A settings file over 1 MiB, a record over 64 KiB, and a command over 64 KiB that mentions `grid-fleet` are not parsed: "check failed" (record: unusable). The command is split again at every level of quoting, so its size is bounded.
+- Numbers in the settings file are skipped, not converted: a megabyte of digits takes seconds to convert.
+- Quoted words are opened to 3 levels below the command itself (R3's fixed depth).
 
 ### R5. Surfacing: fixed warning string, no schema change
 
@@ -102,11 +107,44 @@ Alternatives: a line in the limits strip naming hosts (needs width handling and 
 Decided: `install --statusline` that finds statusLine already wrapped records the settings file even with no interactive terminal, without a prompt. It writes only grid-fleet's own record.
 - This path already returns before the terminal check, exits 0 and changes nothing (`_statusline_install` in `grid_fleet/install.py`).
 - "Left as is when there is no terminal" applies only to steps that need confirmation: an install that changes statusLine, and any uninstall.
-- "Already wrapped" keeps the strict recogniser (wrapper at the head of the command), per R3.
+- "Already wrapped" keeps the strict recogniser (wrapper at the head of the command), per R3. Amended by R9: an inline tap call counts too.
 
 ### R8. A tap whose script no longer exists does not warn
 
 Decided: not in this change. Presence is judged from the command text only (R3).
+
+### R9. An inline tap counts as already wrapped
+
+Decided: `install --statusline` treats a statusLine that already carries an inline tap call (one the R3 presence check can see) as already wrapped: no re-wrap, it only records.
+- Without this, re-running install on a chained command that collect reports healthy would wrap it again and run the tap twice.
+- Amends the R3 and R7 wording about the strict recogniser for this one no-op decision only.
+- Restore and uninstall keep the strict recogniser. Nothing that rewrites or restores a command is loosened.
+- A tap hidden inside a wrapper script cannot be seen: install offers to wrap it, which would run the tap twice. README says not to re-run `install --statusline` there.
+
+### R10. Install before the first collect ends inference
+
+Decided: accepted, documented as a limitation. With several Claude directories, an install or uninstall run before the first post-upgrade collect creates the record, which blocks inference (R2) for the other directories.
+
+### R11. A record that cannot be written fails install
+
+Decided: if `install` (including uninstall) cannot write the record, it prints a fixed error without paths beyond what install already prints, exits non-zero and leaves any statusLine change already made in place.
+- Applies on the no-terminal already-wrapped path too.
+- Differs from `collect`, where a record write failure never fails the run.
+
+### R12. The command is cut into words the way a shell cuts it
+
+Added from release-gate findings; refines how R3 splits, not what it looks for. Not yet reviewed by the maintainer.
+- Operators, redirects, parentheses, backquotes and newlines end a word even with no white space around them. Without this, `tap --;true` read as missing and install offered to wrap it a second time.
+- Text after an unquoted `#` at the start of a word is a comment and does not count, at every level of quoting. A `#` inside a word is ordinary text.
+- `shlex` does neither of these both correctly, so `tapwatch` has its own small splitter. Nothing is expanded or executed.
+- The check stays textual: a call that is only mentioned (after `echo` or `||`, in a quoted message) still counts, so a tap lost that way is not reported.
+
+### R13. Short of rows, the in+cache line gives way
+
+Added from a release-gate finding; adjusts the row cost in R6. Not yet reviewed by the maintainer.
+- When the hosts table would be truncated, each affected host drops its muted in+cache line. Figures and warning stay together.
+- Without this, 60x16 with two accounts and both hosts warned showed no host row at all, and drew the subagent panel under the truncated table.
+- A host with token figures then costs no more rows than before the warning. One without an in+cache line has nothing to give up and still costs one more.
 
 ## Risks / Trade-offs
 

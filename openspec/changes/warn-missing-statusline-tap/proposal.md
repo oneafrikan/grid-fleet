@@ -7,6 +7,7 @@ An installed statusLine tap can disappear from Claude Code's `settings.json` wit
 Reviewed: the maintainer accepted every recommendation (2026-12-04); see the `Decided:` entries in `design.md`.
 
 - grid-fleet remembers which `settings.json` files it installed the tap into, in a local file in the state directory (not a config key). `install --statusline` records one, including an already-wrapped statusLine, which needs no terminal; `--uninstall` forgets it, so an intentional uninstall never warns.
+- `install --statusline` treats an inline tap call as already wrapped and only records it. If the record cannot be written, install exits non-zero and keeps any statusLine change already made.
 - `collect` checks each recorded file (read-only) and adds the fixed warning `statusLine tap missing` to the snapshot when the tap is no longer in `statusLine.command`.
 - Installs that predate this change are picked up by `collect`: from an intact tap, or, for an already-lost tap, from a non-empty saved `statusline_original`. A lost tap on a host with no saved original is not detected, and with several or non-default Claude directories the inference can warn falsely.
 - `view` shows `statusLine tap missing` under the affected host's row, fresh hosts only.

@@ -11,6 +11,8 @@ Settings content is synthetic.
 These are the author's own self-checks, not independent verification.
 """
 
+import ast
+import dataclasses
 import json
 import os
 import shlex
@@ -19,10 +21,12 @@ import sys
 import unittest
 from unittest import mock
 
-from grid_fleet import install
+from grid_fleet import install, snapshot, tapwatch
 from grid_fleet import config as cfg
 
 from test_install import PY, SCRIPT, FakeRunner, InstallCase, _read, _readb
+
+PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "grid_fleet")
 
 ORIGINAL = "~/bin/synth-statusline.sh --compact"
 
@@ -666,13 +670,27 @@ class TestNeverSilent(StatuslineCase):
         # The timer apply writes interval_s/hub/account (and nothing statusLine related).
         self.assertNotIn("statusline_original", json.loads(_read(self.cfg_path)))
 
-    def test_only_install_py_knows_about_settings_json(self):
-        pkg = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "grid_fleet")
-        for name in sorted(os.listdir(pkg)):
-            if name.endswith(".py") and name != "install.py":
-                with open(os.path.join(pkg, name)) as fh:
+    def test_only_install_and_tapwatch_know_about_settings_json(self):
+        # install.py may write it (after a "y"); tapwatch.py may only read it (next test).
+        for name in sorted(os.listdir(PKG)):
+            if name.endswith(".py") and name not in ("install.py", "tapwatch.py"):
+                with open(os.path.join(PKG, name)) as fh:
                     self.assertNotIn("settings.json", fh.read(), name)
+
+    def test_tapwatch_has_no_way_to_write_a_settings_file(self):
+        # Static audit: no builtin open, no write flags, no rename/remove, and the one
+        # writer it calls is only ever pointed at grid-fleet's own record.
+        with open(os.path.join(PKG, "tapwatch.py")) as fh:
+            tree = ast.parse(fh.read())
+        nodes = list(ast.walk(tree))
+        attrs = {n.attr for n in nodes if isinstance(n, ast.Attribute)}
+        self.assertFalse(attrs & {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND",
+                                  "replace", "rename", "remove", "unlink", "write",
+                                  "makedirs", "mkdir", "chmod", "utime"})
+        calls = [n for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        self.assertNotIn("open", [c.func.id for c in calls])
+        writes = [c for c in calls if c.func.id == "atomic_write_json"]
+        self.assertEqual([c.args[0].func.id for c in writes], ["record_path"])
 
 
 class TestTapCommandForm(unittest.TestCase):
@@ -1059,6 +1077,405 @@ class TestSystemdUnloadReload(StatuslineCase):
         self.assertEqual(runner.mutating(),
                          [["systemctl", "--user", "disable", "--now", install.SYSTEMD_STEM + ".timer"],
                           ["systemctl", "--user", "daemon-reload"]])
+
+
+# ---------------------------------------------------------------------------
+# Change `warn-missing-statusline-tap`: the tap record kept by install/uninstall
+# ---------------------------------------------------------------------------
+
+MISSING_WARNING = "statusLine tap missing"
+OTHER_TOOL = "~/bin/synth-other-tool-hook.sh"
+
+
+class TapRecordCase(StatuslineCase):
+    def record(self):
+        return tapwatch.read_record(self.state)
+
+    def record_bytes(self):
+        path = tapwatch.record_path(self.state)
+        return _readb(path) if os.path.exists(path) else None
+
+    def tap_warnings(self, claude_dir=None):
+        """Run a real collect and keep the statusLine warnings. `claude` is pointed at a
+        path that does not exist, so no real binary is ever run."""
+        config = dataclasses.replace(self.make_config(),
+                                     claude_bin=os.path.join(self.work, "no-such-claude"))
+        if claude_dir:
+            config = dataclasses.replace(config, claude_dir=claude_dir)
+        return [w for w in snapshot.collect(config)["warnings"] if w.startswith("statusLine")]
+
+    def set_command(self, command):
+        """What another tool's installer does: replace statusLine.command."""
+        return self.write_settings(dict(SETTINGS, statusLine={"type": "command",
+                                                              "command": command}))
+
+    def install_then_lose_the_tap(self):
+        self.write_settings()
+        self.assertEqual(self.sl()[0], 0)
+        return self.set_command(OTHER_TOOL)
+
+    def config_bytes(self):
+        return _readb(self.cfg_path) if os.path.exists(self.cfg_path) else None
+
+    def inline_command(self):
+        return "synth-hud --chain " + shlex.quote(install.tap_command(PY, SCRIPT, ORIGINAL))
+
+
+class TestRecordOnInstall(TapRecordCase):
+    def test_confirmed_install_records_the_settings_file(self):
+        self.write_settings()
+        self.assertEqual(self.sl()[0], 0)
+        self.assertEqual(self.record(), (tapwatch.OK, [self.settings]))
+        self.assertEqual(os.stat(tapwatch.record_path(self.state)).st_mode & 0o777, 0o600)
+
+    def test_declined_install_leaves_the_record_alone(self):
+        self.write_settings()
+        self.assertNotEqual(self.sl(answer="n")[0], 0)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+        tapwatch.add(self.state, "/synth/other/settings.json")
+        before = self.record_bytes()
+        self.assertNotEqual(self.sl(answer="n")[0], 0)
+        self.assertEqual(self.record_bytes(), before)
+
+    def test_change_needed_without_a_terminal_records_nothing(self):
+        self.write_settings()
+        self.assertNotEqual(self.sl(tty=False)[0], 0)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+
+    def test_failed_settings_write_records_nothing(self):
+        self.write_settings()
+        with mock.patch.object(install, "_apply_statusline_edit", side_effect=OSError("synth")):
+            self.assertNotEqual(self.sl()[0], 0)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+
+    def assert_records_without_changing_anything(self, command):
+        before = self.set_command(command)
+        self.write_config({"schema": 1, "statusline_original": ORIGINAL})
+        config_before = self.config_bytes()
+        rc, out, _err = self.sl(tty=False)
+        self.assertEqual(rc, 0)
+        self.assertIn("already wrapped", out)
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.record(), (tapwatch.OK, [self.settings]))
+        self.assertEqual(_readb(self.settings), before)
+        self.assertEqual(self.config_bytes(), config_before)
+        self.assertEqual(self.backups(), [])
+
+    def test_already_wrapped_without_a_terminal_records(self):
+        self.assert_records_without_changing_anything(install.tap_command(PY, SCRIPT, ORIGINAL))
+
+    def test_inline_tap_is_not_wrapped_again(self):
+        self.assertFalse(install.is_tap_command(self.inline_command()))  # strict one unchanged
+        self.assert_records_without_changing_anything(self.inline_command())
+
+    def test_inline_tap_is_not_wrapped_again_with_a_terminal_either(self):
+        before = self.set_command(self.inline_command())
+        self.assertEqual(self.sl()[0], 0)
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(_readb(self.settings), before)
+
+    def test_tap_inside_a_script_is_not_seen(self):
+        script = os.path.join(self.work, "wrapper.sh")
+        with open(script, "w") as fh:
+            fh.write("#!/bin/sh\n" + install.tap_command(PY, SCRIPT, ORIGINAL) + "\n")
+        before = self.set_command(script)
+        rc, out, _ = self.sl(answer="n")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(self.prompts), 1)  # offered as a normal wrap, nothing silent
+        self.assertNotIn("already wrapped", out)
+        self.assertEqual(_readb(self.settings), before)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+
+    def test_install_before_the_first_collect_ends_inference_elsewhere(self):
+        other = os.path.join(self.work, "claude-b")
+        os.makedirs(other)
+        with open(os.path.join(other, "settings.json"), "w") as fh:
+            fh.write(dump({"statusLine": {"type": "command", "command": OTHER_TOOL}}))
+        self.write_config({"schema": 1, "statusline_original": "echo old"})
+        self.write_settings()
+        self.assertEqual(self.sl()[0], 0)
+        self.assertEqual(self.tap_warnings(claude_dir=other), [])
+        self.assertEqual(self.record().paths, [self.settings])
+
+    def test_text_glued_after_the_installed_call_is_not_missing_or_wrapped_again(self):
+        # Release gate: install where there is no statusLine, then another tool appends.
+        self.write_settings({"zeta": 1})
+        self.assertEqual(self.sl()[0], 0)
+        wrapper = self.settings_json()["statusLine"]["command"]
+        self.assertEqual(wrapper, install.tap_command(PY, SCRIPT, None))
+        for command in (wrapper + "; true", wrapper + "|y", wrapper + ">/dev/null",
+                        wrapper + "&&true", "(" + wrapper + ")", "x;grid-fleet tap --"):
+            with self.subTest(command=command):
+                before = self.set_command(command)
+                backups = self.backups()
+                self.assertEqual(self.tap_warnings(), [])
+                rc, out, _ = self.sl(tty=False)
+                self.assertEqual(rc, 0)
+                self.assertIn("already wrapped", out)
+                self.assertEqual(_readb(self.settings), before)
+                self.assertEqual(self.backups(), backups)
+
+    def test_a_commented_out_tap_is_missing_and_gets_wrapped(self):
+        command = "other-hook # " + install.tap_command(PY, SCRIPT, ORIGINAL)
+        self.set_command(command)
+        tapwatch.add(self.state, self.settings)
+        self.assertEqual(self.tap_warnings(), [MISSING_WARNING])
+        self.assertEqual(self.sl()[0], 0)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(self.wrapped_words()[-1], command)
+
+    def test_installed_directory_is_checked_without_the_variable_that_selected_it(self):
+        self.install_then_lose_the_tap()
+        elsewhere = os.path.join(self.work, "timer-default-claude")
+        self.assertEqual(self.tap_warnings(claude_dir=elsewhere), [MISSING_WARNING])
+
+
+class TestRecordOnUninstall(TapRecordCase):
+    def test_intentional_uninstall_is_silent(self):
+        for only_statusline in (True, False):
+            self.write_settings()
+            self.assertEqual(self.sl()[0], 0)
+            self.assertEqual(self.uninstall(only_statusline)[0], 0)
+            self.assertEqual(self.record(), (tapwatch.OK, []))
+            self.assertEqual(self.tap_warnings(), [])
+
+    def test_restore_creates_the_record_when_there_was_none(self):
+        # A wrapper from before this change: nothing recorded, nothing in the config.
+        self.set_command(install.tap_command(PY, SCRIPT, ORIGINAL))
+        self.assertEqual(self.uninstall(only_statusline=True)[0], 0)
+        self.assertEqual(self.record(), (tapwatch.OK, []))
+
+    def test_restore_keeps_other_recorded_files(self):
+        tapwatch.add(self.state, "/synth/other/settings.json")
+        self.write_settings()
+        self.sl()
+        self.uninstall(only_statusline=True)
+        self.assertEqual(self.record().paths, ["/synth/other/settings.json"])
+
+    def assert_stops_watching(self, only_statusline, expected_record=()):
+        settings = _readb(self.settings) if os.path.exists(self.settings) else None
+        config = self.config_bytes()
+        backups = self.backups()
+        rc, out, err = self.uninstall(only_statusline)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("will stop watching " + self.settings, out)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(self.record(), (tapwatch.OK, list(expected_record)))
+        self.assertEqual(_readb(self.settings) if settings is not None else None, settings)
+        self.assertEqual(self.config_bytes(), config)
+        self.assertEqual(self.backups(), backups)
+        self.assertEqual(self.tap_warnings(), [])
+
+    def test_stop_watching_a_lost_tap(self):
+        for only_statusline in (True, False):
+            self.install_then_lose_the_tap()
+            self.assertEqual(self.tap_warnings(), [MISSING_WARNING])
+            self.assert_stops_watching(only_statusline)
+
+    def test_stop_watching_a_deleted_settings_file(self):
+        self.install_then_lose_the_tap()
+        os.remove(self.settings)
+        self.assert_stops_watching(True)
+        self.assertFalse(os.path.exists(self.settings))
+
+    def test_stop_watching_an_install_recognised_only_from_the_config(self):
+        for only_statusline in (True, False):
+            if os.path.exists(tapwatch.record_path(self.state)):
+                os.remove(tapwatch.record_path(self.state))
+            self.set_command(OTHER_TOOL)
+            self.write_config({"schema": 1, "statusline_original": "echo old"})
+            self.assert_stops_watching(only_statusline)
+
+    def test_inline_tap_is_never_restored_over(self):
+        before = self.set_command(self.inline_command())
+        self.assertEqual(self.sl(tty=False)[0], 0)
+        self.assert_stops_watching(True)
+        self.assertEqual(_readb(self.settings), before)
+
+    def assert_says_the_tap_is_inside(self, out, err):
+        self.assertIn("  statusLine: %s\n" % install.UNINSTALL_INLINE_TAP, out)
+        self.assertNotIn("not wrapped", out)
+        for piece in ("synth-hud", "--chain", "synth-statusline", PY, SCRIPT, "/bin/sh"):
+            self.assertNotIn(piece, out + err)
+
+    def test_uninstall_says_an_inline_tap_is_still_running(self):
+        for phrase in ("inside another command", "still running", "by hand", "next collect",
+                       "collect's own"):
+            self.assertIn(phrase, install.UNINSTALL_INLINE_TAP)
+        wrapper = install.tap_command(PY, SCRIPT, None)
+        for command in (self.inline_command(), wrapper + "; true", "synth-hud; " + wrapper):
+            for only_statusline in (True, False):
+                with self.subTest(command=command, only_statusline=only_statusline):
+                    before = self.set_command(command)
+                    tapwatch.add(self.state, self.settings)
+                    rc, out, err = self.uninstall(only_statusline)
+                    self.assertEqual(rc, 0, err)
+                    self.assert_says_the_tap_is_inside(out, err)
+                    self.assertEqual(_readb(self.settings), before)
+                    self.assertEqual(self.record(), (tapwatch.OK, []))
+                    # As the text says: collect's own file is watched again.
+                    self.assertEqual(self.tap_warnings(), [])
+                    self.assertEqual(self.record().paths, [self.settings])
+
+    def test_uninstall_says_so_even_when_nothing_is_recorded_or_confirmed(self):
+        before = self.set_command(self.inline_command())
+        rc, out, err = self.uninstall(only_statusline=True, tty=False)
+        self.assertEqual(rc, 0, err)
+        self.assert_says_the_tap_is_inside(out, err)
+        self.assertIn("nothing to remove", out)
+        self.assertEqual(_readb(self.settings), before)
+        tapwatch.add(self.state, self.settings)
+        rc, out, err = self.uninstall(only_statusline=True, answer="n")
+        self.assertNotEqual(rc, 0)
+        self.assert_says_the_tap_is_inside(out, err)
+
+    def test_uninstall_of_a_commented_out_tap_says_not_wrapped(self):
+        self.set_command("synth-hud # " + install.tap_command(PY, SCRIPT, None))
+        rc, out, _err = self.uninstall(only_statusline=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("not wrapped", out)
+        self.assertNotIn(install.UNINSTALL_INLINE_TAP, out)
+
+    def assert_uninstall_leaves_record(self, **kw):
+        settings, record = _readb(self.settings), self.record_bytes()
+        rc, _out, _err = self.uninstall(**kw)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.record_bytes(), record)
+        self.assertEqual(_readb(self.settings), settings)
+
+    def test_declined_uninstall_keeps_watching(self):
+        self.install_then_lose_the_tap()
+        for only_statusline in (True, False):
+            self.assert_uninstall_leaves_record(only_statusline=only_statusline, answer="n")
+        self.assertEqual(self.tap_warnings(), [MISSING_WARNING])
+
+    def test_declined_restore_keeps_the_record(self):
+        self.write_settings()
+        self.sl()
+        self.assert_uninstall_leaves_record(only_statusline=True, answer="n")
+
+    def test_declined_inferred_only_uninstall_creates_no_record(self):
+        self.set_command(OTHER_TOOL)
+        self.write_config({"schema": 1, "statusline_original": "echo old"})
+        self.assert_uninstall_leaves_record(only_statusline=True, answer="n")
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+        self.assertEqual(self.tap_warnings(), [MISSING_WARNING])
+
+    def test_uninstall_without_a_terminal_keeps_the_record(self):
+        self.install_then_lose_the_tap()
+        for only_statusline in (True, False):
+            self.assert_uninstall_leaves_record(only_statusline=only_statusline, tty=False)
+            self.assertEqual(self.prompts, [])
+        self.write_settings()
+        self.sl()  # wrapped again: a restore without a terminal changes nothing either
+        self.assert_uninstall_leaves_record(only_statusline=True, tty=False)
+
+    def test_refused_restore_keeps_the_record(self):
+        self.write_settings()
+        self.sl()
+        for broken in ("{broken", dump({"statusLine": {
+                "type": "command", "command": "python3 /x/grid-fleet tap -- /my/other.sh"}})):
+            self.write_settings(text=broken)
+            self.assert_uninstall_leaves_record(only_statusline=True)
+        self.run_install("launchd", apply=True, hub="hub-alias")
+        record = self.record_bytes()
+        self.assertNotEqual(self.uninstall()[0], 0)  # the timers go, the record stays
+        self.assertFalse(os.path.lexists(self.plist))
+        self.assertEqual(self.record_bytes(), record)
+
+    def test_failed_restore_keeps_the_record(self):
+        self.write_settings()
+        self.sl()
+        record = self.record_bytes()
+        with mock.patch.object(install, "_apply_statusline_edit", side_effect=OSError("synth")):
+            self.assertNotEqual(self.uninstall(only_statusline=True)[0], 0)
+        self.assertEqual(self.record_bytes(), record)
+
+    def test_never_installed_reports_nothing_and_writes_nothing(self):
+        self.set_command(OTHER_TOOL)
+        for only_statusline in (True, False):
+            before = self.tree()
+            rc, out, _ = self.uninstall(only_statusline)
+            self.assertEqual(rc, 0)
+            self.assertIn("nothing to remove", out)
+            self.assertNotIn("stop watching", out)
+            self.assertEqual(self.prompts, [])
+            self.assertEqual(self.tree(), before)
+
+    def test_timer_only_uninstall_creates_no_record(self):
+        self.set_command(OTHER_TOOL)
+        self.run_install("launchd", apply=True, hub="hub-alias")
+        self.assertEqual(self.uninstall()[0], 0)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+
+
+class TestRecordWriteFailure(TapRecordCase):
+    """design.md R11: fixed error, non-zero exit, settings changes already made are kept."""
+
+    SECRET = "synthetic-errno-text"
+
+    def unwritable(self):
+        return mock.patch.object(tapwatch, "atomic_write_json",
+                                 side_effect=OSError(13, self.SECRET,
+                                                     tapwatch.record_path(self.state)))
+
+    def assert_fixed_error(self, rc, out, err):
+        self.assertEqual(rc, 1)
+        self.assertIn(install.RECORD_WRITE_FAILED, err)
+        for needle in (self.SECRET, tapwatch.RECORD_FILE, self.state):
+            self.assertNotIn(needle, install.RECORD_WRITE_FAILED)
+            self.assertNotIn(needle, out + err)
+
+    def test_after_an_install_the_settings_keep_the_tap(self):
+        self.write_settings()
+        with self.unwritable():
+            self.assert_fixed_error(*self.sl())
+        self.assertTrue(install.is_tap_command(self.settings_json()["statusLine"]["command"]))
+        self.assertEqual(self.sl(tty=False)[0], 0)  # the same command again repairs it
+        self.assertEqual(self.record().paths, [self.settings])
+
+    def test_with_a_real_obstacle_at_the_record_path(self):
+        self.write_settings()
+        os.makedirs(tapwatch.record_path(self.state))
+        rc, _out, err = self.sl()
+        self.assertEqual(rc, 1)
+        self.assertIn(install.RECORD_WRITE_FAILED, err)
+        self.assertNotIn(self.state, err)
+        self.assertTrue(install.is_tap_command(self.settings_json()["statusLine"]["command"]))
+
+    def test_already_wrapped_without_a_terminal(self):
+        before = self.set_command(install.tap_command(PY, SCRIPT, ORIGINAL))
+        self.write_config({"schema": 1})
+        config = self.config_bytes()
+        with self.unwritable():
+            self.assert_fixed_error(*self.sl(tty=False))
+        self.assertEqual(_readb(self.settings), before)
+        self.assertEqual(self.config_bytes(), config)
+
+    def test_after_a_restore_the_statusline_stays_restored(self):
+        for only_statusline in (True, False):
+            before = self.write_settings()
+            self.assertEqual(self.sl()[0], 0)
+            with self.unwritable():
+                # The record already lists the file, so removing it needs a write.
+                self.assert_fixed_error(*self.uninstall(only_statusline))
+            self.assertEqual(_readb(self.settings), before)
+
+    def test_when_stopping_a_watch(self):
+        before = self.install_then_lose_the_tap()
+        config = self.config_bytes()
+        with self.unwritable():
+            rc, out, err = self.uninstall(only_statusline=True)
+        self.assert_fixed_error(rc, out, err)
+        self.assertNotIn("stopped watching", out)
+        self.assertEqual(_readb(self.settings), before)
+        self.assertEqual(self.config_bytes(), config)
+
+    def test_nothing_to_write_is_not_a_failure(self):
+        self.write_settings()
+        self.sl()
+        with self.unwritable():
+            self.assertEqual(self.sl(tty=False)[0], 0)
 
 
 if __name__ == "__main__":

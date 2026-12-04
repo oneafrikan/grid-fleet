@@ -20,6 +20,8 @@ statusLine tap (`install --statusline`, task 8.3)
   (`statusline_original`). `--uninstall` puts it back byte-for-byte. It is the ONLY
   code path that ever writes settings.json, and only after printing the exact
   before/after, a TTY and a "y". See the "statusLine" section below.
+  Both also keep tapwatch's record of which settings files hold the tap, so that
+  `collect` can warn when one loses it.
 
 Config keys install writes (`install` without --statusline/--uninstall)
 -----------------------------------------------------------------------
@@ -59,6 +61,7 @@ from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
 from grid_fleet import config as cfg
 from grid_fleet import push
+from grid_fleet import tapwatch
 
 # Reverse-DNS style label for the launchd job; also the file stem on macOS.
 LAUNCHD_LABEL = "io.grid-fleet.timer"
@@ -525,8 +528,21 @@ def _uninstall(kind, paths, uid, runner, loaded):
 # Claude dirs sharing one config the last install wins it; it must never decide what a
 # different dir gets back. Writing it last also means a refused/failed settings write
 # leaves the config untouched.
+# After those, grid-fleet's own tap record (tapwatch.py) is updated: install adds this
+# settings file, a confirmed uninstall removes it. A record that cannot be written fails
+# the command but undoes nothing.
 
-SETTINGS_FILE = "settings.json"
+SETTINGS_FILE = tapwatch.SETTINGS_FILE
+# Fixed text: no path and no error detail beyond what the plan has already printed.
+RECORD_WRITE_FAILED = ("grid-fleet install: could not write the statusLine tap record in the "
+                       "state directory; any statusLine change already made stays in place. "
+                       "Fix the state directory, then run the same command again\n")
+# Uninstall of a tap that is part of a larger command. Fixed text: the command is another
+# tool's and can hold secrets, so none of it is printed.
+UNINSTALL_INLINE_TAP = (
+    "the tap call is inside another command, which grid-fleet does not rewrite. It is still "
+    "running and must be removed from statusLine by hand. While it is there, the next "
+    "collect resumes watching the file if it is collect's own settings file")
 BACKUP_INFIX = ".grid-fleet-backup-"
 CONFIG_KEY = "statusline_original"
 # /bin/sh is what Claude Code's own command runner uses (node's default shell), so
@@ -751,6 +767,13 @@ def plan_statusline_install(path: str, python: str, script: str) -> StatuslineEd
                     "`grid-fleet install --statusline`" % old_script)
         return StatuslineEdit("noop", "statusLine is already wrapped by grid-fleet; nothing "
                               "to change", path, raw, None, current, current, note, None)
+    if current is not None and tapwatch.command_has_tap(current):
+        # The call is written inside another command: wrapping again would run the tap
+        # twice. This looser test only ever decides to change NOTHING; whatever rewrites
+        # or restores a command keeps using the strict is_tap_command.
+        return StatuslineEdit("noop", "statusLine is already wrapped by grid-fleet (the tap "
+                              "call is inside another command); nothing to change", path, raw,
+                              None, current, current, "", None)
     wrapped = tap_command(python, script, current)
     new_sl = {"type": "command", "command": wrapped} if sl is None else dict(sl, command=wrapped)
     new_data = dict(data)  # a copy keeps key order; an existing statusLine stays in place
@@ -789,8 +812,12 @@ def plan_statusline_restore(path: str, saved: Optional[str]) -> StatuslineEdit:
     except InstallError:  # a shape we could never have written: not ours, leave it
         sl, current = None, None
     if current is None or not is_tap_command(current):
-        return StatuslineEdit("noop", "statusLine is not wrapped by grid-fleet; nothing to "
-                              "restore", path, raw, None, current, current, "", None)
+        # Still never rewritten (the strict recogniser decides that), but "not wrapped"
+        # would be wrong for a command the presence check sees the tap in.
+        message = ("statusLine is not wrapped by grid-fleet; nothing to restore"
+                   if current is None or not tapwatch.command_has_tap(current)
+                   else UNINSTALL_INLINE_TAP)
+        return StatuslineEdit("noop", message, path, raw, None, current, current, "", None)
     try:
         try:
             original = _original_from_tap(current)
@@ -918,8 +945,7 @@ def _statusline_main(config, args, explicit_interval, env, runner, python, scrip
         return EXIT_USAGE
     if getattr(args, "uninstall", False):
         sl = plan_statusline_restore(settings_path(config, env), _saved_original(config))
-        return _run_uninstall(None, [], uid, runner, is_tty, prompt, sl, config.config_path,
-                              timers=False)
+        return _run_uninstall(None, [], uid, runner, is_tty, prompt, sl, config, timers=False)
     if not python or not os.path.isabs(python) or not os.path.isabs(script):
         sys.stderr.write("grid-fleet install: need absolute paths for python and script "
                          "(got %r, %r)\n" % (python, script))
@@ -940,7 +966,9 @@ def _statusline_install(config, env, python, script, is_tty, prompt) -> int:
         sys.stdout.write("%s\n" % edit.message)
         if edit.note:  # e.g. the wrapper points at a script that no longer exists
             sys.stderr.write("grid-fleet install: %s\n" % edit.note)
-        return EXIT_OK
+        # Nothing of the user's changes, so no prompt and no terminal needed: this only
+        # tells collect to watch the file (it is how an earlier install gets recorded).
+        return EXIT_OK if _record_tap(tapwatch.add, config, path) else EXIT_REFUSED
     _print_edit(edit, config.config_path, restoring=False)
     if not is_tty():
         sys.stderr.write("grid-fleet install: --statusline needs an interactive terminal to "
@@ -956,7 +984,19 @@ def _statusline_install(config, env, python, script, is_tty, prompt) -> int:
         return EXIT_REFUSED
     sys.stdout.write("statusLine now runs the tap\nbackup: %s\nundo: grid-fleet install "
                      "--uninstall\n" % backup)
-    return EXIT_OK
+    return EXIT_OK if _record_tap(tapwatch.add, config, path) else EXIT_REFUSED
+
+
+def _record_tap(change, config, path: str) -> bool:
+    """Apply tapwatch.add or tapwatch.remove for one settings file. False, after the fixed
+    error, if the record cannot be written. Settings changes already made are kept: they
+    are what the user confirmed, and running the same command again repairs the record."""
+    try:
+        change(config.state_dir, path)
+    except (OSError, ValueError):
+        sys.stderr.write(RECORD_WRITE_FAILED)
+        return False
+    return True
 
 
 # --- config keys (interval_s, hub, account) ---------------------------------------------------
@@ -1209,7 +1249,7 @@ def install_main(config, args, *, runner: Optional[Runner] = None,
         # They are the user's settings (and harmless without a timer); only the files
         # install created and the saved statusLine are undone.
         sl = plan_statusline_restore(settings_path(config, env), _saved_original(config))
-        return _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config.config_path)
+        return _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config)
 
     # Effective config values: the flag wins, else what the config already holds.
     hub = explicit_hub if explicit_hub is not None else config.hub
@@ -1316,10 +1356,19 @@ def _saved_original(config) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
-def _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config_path, timers=True) -> int:
+def _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config, timers=True) -> int:
     """--uninstall: show what would go, confirm once, then remove owned timer files and
     restore the statusLine. `sl` is a plan_statusline_restore() edit; timers=False limits
-    the run to the statusLine (`--statusline --uninstall`)."""
+    the run to the statusLine (`--statusline --uninstall`).
+
+    The settings file also leaves the tap record, so an intentional uninstall never warns:
+    after a restore, or, when there is nothing to restore but collect is watching the file
+    (the tap was replaced), as a step of its own that needs the same confirmation. A
+    refused or failed restore leaves the record alone."""
+    config_path = config.config_path
+    # Decided before anything runs: a restore may clear the config slot this looks at.
+    stop_watching = sl.action == "noop" and tapwatch.is_watched(
+        config.state_dir, sl.path, _saved_original(config))
     present = [(file_state(p, ""), p) for p in paths] if timers else []
     # Read-only query, so a job whose files were deleted by hand is still found.
     loaded = _is_loaded(kind, uid, runner) if timers else False
@@ -1333,8 +1382,10 @@ def _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config_path, ti
         _print_edit(sl, config_path, restoring=True)
     else:
         sys.stdout.write("  statusLine: %s\n" % sl.message)
+    if stop_watching:
+        sys.stdout.write("  tap record: grid-fleet will stop watching %s\n" % sl.path)
     timers_work = loaded or any(s != "new" for s, _p in present)
-    if not (timers_work or sl.action == "change"):
+    if not (timers_work or sl.action == "change" or stop_watching):
         sys.stdout.write("nothing to remove\n")
         return EXIT_REFUSED if sl.action == "refuse" else EXIT_OK
     if not is_tty():
@@ -1352,13 +1403,20 @@ def _run_uninstall(kind, paths, uid, runner, is_tty, prompt, sl, config_path, ti
         except OSError as exc:
             sys.stderr.write("grid-fleet install: %s\n" % exc)
             return EXIT_REFUSED
+    forget = stop_watching
     if sl.action == "change":
         try:
             msgs.append("statusLine restored; backup: %s"
                         % _apply_statusline_edit(sl, config_path, restoring=True))
+            forget = True
         except (InstallError, OSError, ValueError) as exc:
             msgs.append("statusLine NOT restored: %s" % exc)
             ok = False
     for m in msgs:
         sys.stdout.write(m + "\n")
+    if forget:
+        if not _record_tap(tapwatch.remove, config, sl.path):
+            ok = False
+        elif stop_watching:
+            sys.stdout.write("stopped watching: %s\n" % sl.path)
     return EXIT_OK if ok else EXIT_REFUSED

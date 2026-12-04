@@ -122,6 +122,8 @@ def layout_for(width: int) -> _Layout:
 
 HOST_NAME_MIN = 5  # narrowest host-name column (also the width of the `total` label)
 W_AGE_MIN = 11  # room for "stale 2d04h"
+# The view's own text, never copied from a snapshot. The words carry the meaning (NO_COLOR).
+TAP_MISSING_LINE = "  statusLine tap missing"
 # Lines taken by everything except host rows: top rule, HOSTS rule, column heads,
 # total row, divider, footer, bottom rule.
 FIXED_LINES = 7
@@ -288,7 +290,8 @@ def _row(name: Span, busy: Span, wait: Span, idle: Optional[Span], out24: Span, 
 
 def _host_lines(h: hub.HostState, hw: int, age_w: int, g: _Glyphs, lay: _Layout,
                 show_idle: bool = True) -> List[List[Span]]:
-    """One or two content rows for a host (second row is the muted in+cache line)."""
+    """One to three content rows for a host: the figures, the muted in+cache line, and a
+    warning line when its statusLine tap is missing."""
     name = (_clip(h.name, hw, g.ell), BOLD)
     if h.status == hub.NEVER:
         # No inbox file at all: say so in words, no age to show.
@@ -314,6 +317,8 @@ def _host_lines(h: hub.HostState, hw: int, age_w: int, g: _Glyphs, lay: _Layout,
         text = "  in+cache 24h %s %s 7d %s" % (
             fmt_tokens(h.cache_24h), g.sep, fmt_tokens(h.cache_7d))
         rows.append([(" ", PLAIN), (text, DIM)])
+    if h.tap_missing:  # only ever set on a fresh host
+        rows.append([(" ", PLAIN), (TAP_MISSING_LINE, WARN)])
     return rows
 
 
@@ -617,6 +622,12 @@ def render(state: hub.HubState, width: int, height: int, ascii_mode: bool = Fals
     # Host blocks, truncated to the rows that fit; the total row and footer always stay.
     blocks = [_host_lines(h, hw, age_w, g, lay, show_idle) for h in state.hosts]
     avail = height - FIXED_LINES - len(limit_rows)
+    if sum(map(len, blocks)) > avail:
+        # Short of rows: a warned host gives up its muted in+cache line (keeping first and
+        # last: figures and warning) so the warning does not cost a host its place. No
+        # block is then taller than two rows, which also guarantees one host at the floor
+        # and leaves a truncated table too little room for the panel below.
+        blocks = [b[:1] + b[-1:] if h.tap_missing else b for h, b in zip(state.hosts, blocks)]
     body = []  # type: List[List[Span]]
     if not blocks:
         body.append([(" ", PLAIN), ("no snapshots in the inbox yet", DIM)])
