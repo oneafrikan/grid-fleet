@@ -216,7 +216,6 @@ When a figure is too high:
 - A real drop inside a window (for example after a plan change or a correction by the provider) is not shown until the window resets, or a capture with a different reset time arrives.
 - To clear it sooner, delete `limits.json` from the state dir of every host that holds the figure. For a host that no longer pushes, delete its `<host>.json` from the hub inbox too. The hub sees the change at each host's next tick, and a cleared host reports no limits until one of its sessions sends them again.
 - The figure comes back if a session that still holds it redraws its statusLine.
-- A stored percentage far outside the normal range (above 1000) is never replaced for its reset time and shows as `unknown`; clear it the same way (`TODO.md` follow-up 57).
 
 Mixed versions: the rule on one host needs that spoke updated, and the rule across hosts needs the hub updated. Either order works. An older hub still shows the most recently captured snapshot.
 

@@ -51,6 +51,8 @@ from grid_fleet import paths
 LIMITS_FILE = "limits.json"
 SCHEMA = 1
 WINDOWS = ("five_hour", "seven_day")
+# Same usable range as hub.MAX_PCT (0..1000), repeated here: the tap must not import hub.
+MAX_PCT = 1000
 
 # Exit code when the original command cannot be started at all (the shell's own
 # "command not found / not executable" convention).
@@ -92,7 +94,7 @@ def _clean_window(raw: object, name_in: str, name_out: str) -> "Optional[dict]":
     if not isinstance(raw, dict):
         return None
     pct, resets = raw.get(name_in), raw.get("resets_at")
-    if not _is_number(pct) or not _is_number(resets):
+    if not _is_number(pct) or not _is_number(resets) or not 0 <= pct <= MAX_PCT:
         return None
     return {name_out: pct, "resets_at": resets}
 

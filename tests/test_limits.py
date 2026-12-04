@@ -440,6 +440,21 @@ class TestStalePayloads(TapBase):
                                        "five_hour": self.window(11, NOW + 9000, NOW + 50),
                                        "seven_day": self.window(13, self.WEEK, NOW)})
 
+    def test_out_of_range_figure_is_neither_stored_nor_kept(self):
+        # Follow-up 57: outside the hub's usable range (0..MAX_PCT) a figure is junk.
+        for bad in (5000, hub.MAX_PCT + 0.5, -1):
+            # Stored: the next good figure for the same reset time replaces it, although lower.
+            self.put_file({"schema": 1, "captured_at": NOW,
+                           "seven_day": self.window(bad, self.WEEK, NOW)})
+            self.tap(payload(seven=(6, self.WEEK)), env=self.at(NOW + 2))
+            self.assertEqual(self.read()["seven_day"], self.window(6, self.WEEK, NOW + 2), bad)
+            # Payload: not stored, the good figure stays.
+            self.tap(payload(seven=(bad, self.WEEK + 1000)), env=self.at(NOW + 4))
+            self.assertEqual(self.read()["seven_day"], self.window(6, self.WEEK, NOW + 2), bad)
+        for edge in (0, hub.MAX_PCT):  # the bounds themselves are usable
+            self.tap(payload(seven=(edge, self.WEEK + edge + 1)), env=self.at(NOW + 6))
+            self.assertEqual(self.read()["seven_day"]["used_pct"], edge)
+
     def test_capture_time_in_the_payload_is_ignored(self):
         # The time is the host clock's; a payload field of the same name is not part of the slice.
         data = json.dumps({"rate_limits": {"seven_day": {
