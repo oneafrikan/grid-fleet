@@ -298,7 +298,11 @@ def _check(config) -> list:
             if results[current] == PRESENT or _inferred(record, config.statusline_original):
                 watched.append(current)
                 try:
-                    add(config.state_dir, current)  # re-reads, so a racing uninstall mostly wins
+                    # add() re-reads the record, so other entries written meanwhile are
+                    # kept. It does not protect this one: an uninstall of this same file
+                    # landing between the probe above and here is undone, and has to be
+                    # run again (design.md "Risks").
+                    add(config.state_dir, current)
                 except (OSError, ValueError):
                     pass  # still warn this run; the next run tries again
     found = {results[p] if p in results else probe(p) for p in watched}
