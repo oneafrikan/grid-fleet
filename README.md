@@ -171,7 +171,8 @@ grid-fleet install [--hub ALIAS] [--account LABEL] [--interval 300|600|900] [--a
 - `--uninstall`: unloads and removes the timer files grid-fleet created and restores `statusLine.command`. TTY and `y` required. It leaves `interval_s`, `hub` and `account` in the config.
   - The original command comes from the tap wrapper in that `settings.json`, not from `statusline_original` (one slot shared by every Claude directory using the config). If the two differ, the plan says so and the wrapper's is used.
   - A wrapper with no original command means the `statusLine` entry is removed (refused if it has keys other than `type` and `command`). If `statusline_original` is `""`, an empty command is restored instead.
-  - A statusLine that is not wrapped is left alone. An unreadable or invalid settings file, or a wrapper whose tail after `tap --` is neither empty nor `/bin/sh -c '<command>'`, is refused: statusLine unchanged, exit 1.
+  - Only a command that is the wrapper and nothing else (white space around it aside) is restored. With anything attached to it (another command, a pipe or redirect, a comment, a line break or line continuation), it counts as a tap inside another command (below) and is not rewritten.
+  - A statusLine that is not wrapped, including one where the tap is only in a comment, is left alone. An unreadable or invalid settings file, or a wrapper whose tail after `tap --` is neither empty nor `/bin/sh -c '<command>'`, is refused: statusLine unchanged, exit 1.
   - A restore writes a backup first, and sets `statusline_original` to null if it held the restored original.
   - A confirmed restore also removes the settings file from the tap record, so an intentional uninstall never warns.
   - With nothing to restore but the file still watched (the tap was replaced or removed), the plan says grid-fleet will stop watching it. That needs the same TTY and `y`, and changes only the record.

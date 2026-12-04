@@ -146,6 +146,19 @@ Decided: accepted by the maintainer on 2026-12-04. Added from a release-gate fin
 - Without this, 60x16 with two accounts and both hosts warned showed no host row at all, and drew the subagent panel under the truncated table.
 - A host with token figures then costs no more rows than before the warning. One without an in+cache line has nothing to give up and still costs one more.
 
+### R14. Only a command that is the wrapper is rewritten
+
+Decided: fix the code, not the spec wording (maintainer, 2026-12-04). The strict recogniser also accepted text stuck to the wrapper (`x;<wrapper>`, `<wrapper>>log`) and a commented-out wrapper, and a restore then replaced the whole command.
+
+Implementation, added while fixing (not separately reviewed):
+- The strict recogniser requires one shell command: nothing but words and blanks outside quotes (`tapwatch.is_one_command`, the same cutting pattern as R12). White space around the whole command is ignored. This replaces "wrapper at the head" in R3 and R9.
+- Everything else with a tap in it takes the inline path (R9): no re-wrap, no rewrite, the fixed uninstall text. A wrapper with a command appended by hand moves there from the "NOT restored" refusal, so uninstall now exits 0 and can stop the watch.
+- A wrapper that is one command but has a tail grid-fleet does not write is still refused.
+- The first word (the interpreter's place) is still not checked: a hand-written `<other word> <grid-fleet> tap --` is restored over (TODO follow-up 53).
+- A commented-out wrapper is no tap: install offers to wrap it.
+- The inline path gives no "wrapper script does not exist" warning, so glued forms that used to get it no longer do.
+- Over the R4 command bound the presence check does not split, so a command that starts like a wrapper is still counted as having a tap.
+
 ## Risks / Trade-offs
 
 - [Indirect wrapper warns forever] -> documented "stop watching" command (R3).
