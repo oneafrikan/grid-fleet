@@ -2,7 +2,7 @@
 
 See `proposal.md` for the observation and the unverified hypothesis.
 
-How a figure travels today, from the code at `fe21a88`:
+How a figure travelled before this change, from the code at `fe21a88` (`limits.py` and `hub.py` were still the same at `bf66cb9`):
 
 | Step | Where | Behaviour |
 |---|---|---|
@@ -34,7 +34,7 @@ Assumption, unverified: within one window of one account, the used percentage on
 
 ## Decisions
 
-Only R1 is decided. R2-R10 are proposals; each names the open question that settles it. The specs are written to the proposals.
+All are decided. On 2026-12-04 the maintainer accepted every recommendation of the proposal review ("yes to all", relayed by the coordinating session). Each entry names the question it answers (Q1-Q10, under "Open Questions"). The specs are written to these decisions.
 
 ### R1. Highest percentage among captures sharing a reset time
 
@@ -44,7 +44,7 @@ This replaces "the greatest `captured_at` wins" from the archived design ("Limit
 
 ### R2. The rule lives in the tap and in the hub (Q1)
 
-Proposed: apply it in both places.
+Decided: apply it in both places (maintainer, 2026-12-04).
 - Hub only is not enough: the tap overwrites `limits.json`, so the higher figure is gone before `collect` reads it, and the hub keeps one snapshot per host.
 - Tap only is not enough: two hosts keep separate files.
 - `collect` and `view` need no rule: one copies, the other renders.
@@ -55,7 +55,7 @@ Alternatives:
 
 ### R3. One rule, applied per window
 
-Proposed: `five_hour` and `seven_day` are judged separately (Q2). For one window:
+Decided: `five_hour` and `seven_day` are judged separately (maintainer, 2026-12-04; Q2). For one window:
 
 1. If any candidate is unexpired (`resets_at` after now), expired ones are out (Q4).
 2. The reset time in force is that of the most recently captured remaining candidate (Q3).
@@ -68,7 +68,7 @@ Proposed: `five_hour` and `seven_day` are judged separately (Q2). For one window
 
 ### R4. Per-window `captured_at` (Q2)
 
-Proposed: each window carries `captured_at`, the host time of the newest payload that reported the stored percentage or set it.
+Decided (maintainer, 2026-12-04): each window carries `captured_at`, the host time of the newest payload that reported the stored percentage or set it.
 - Payload higher, or a different reset time, or equal: the window takes the payload's figure and `captured_at` = now.
 - Payload lower for the same reset time: stored percentage and its `captured_at` both stay.
 - Window carried forward because the payload lacks it: it keeps its `captured_at`. This closes TODO follow-up 22.
@@ -79,14 +79,14 @@ Why it is needed: with one file-level time, a kept higher figure would either be
 
 ### R5. `as of` is the age of the figure shown (Q6)
 
-Proposed: the age is that of the newest capture reporting the percentage shown for the reset time in force.
+Decided (maintainer, 2026-12-04): the age is that of the newest capture reporting the percentage shown for the reset time in force.
 - It can be older than other captures of the same window that reported less.
 - The existing dimming over 1 h then applies to the figure's own age.
 - No view code changes: the hub already hands the view one age per window.
 
 ### R6. Legitimate decreases and wrong high values (Q7)
 
-Proposed: no automatic override. A high figure for a reset time stays until:
+Decided (maintainer, 2026-12-04): no automatic override. A high figure for a reset time stays until:
 - the window resets (at most 5 hours or 7 days), or
 - a capture with a different reset time arrives, or
 - someone deletes `limits.json` from the state directory of each host holding it, and, for a host that no longer pushes, its `<host>.json` from the hub inbox.
@@ -99,13 +99,13 @@ Alternatives:
 
 ### R7. Shared account labels (Q8)
 
-Proposed: no detection. One label must mean one account; document it.
+Decided (maintainer, 2026-12-04): no detection. One label must mean one account; document it.
 - Different accounts will normally have different reset times, so the newest capture picks which account is shown, as today.
 - If two accounts under one label share a reset time exactly, the higher one now shows steadily instead of alternating.
 
 ### R8. Wire and file compatibility (Q9)
 
-Proposed: `schema` stays 1 for `limits.json` and the snapshot. The per-window `captured_at` is optional everywhere. `limits.captured_at` stays and equals the newest window capture time in the file.
+Decided (maintainer, 2026-12-04): `schema` stays 1 for `limits.json` and the snapshot. The per-window `captured_at` is optional everywhere. `limits.captured_at` stays and equals the newest window capture time in the file.
 
 | Spoke | Hub | Result |
 |---|---|---|
@@ -119,18 +119,24 @@ Proposed: `schema` stays 1 for `limits.json` and the snapshot. The per-window `c
 
 ### R9. Simultaneous taps (Q10)
 
-Proposed: no lock. The read, merge and rename stay unlocked, so two taps at the same instant are still last-writer-wins and can lose a higher figure until it is reported again. The guarantee in the spec covers captures that do not overlap.
+Decided (maintainer, 2026-12-04): no lock. The read, merge and rename stay unlocked, so two taps at the same instant are still last-writer-wins and can lose a higher figure until it is reported again. The guarantee in the spec covers captures that do not overlap.
 
 ### R10. `resets_at` equality (Q5)
 
-Proposed: exact comparison (the tap compares the stored number, the hub the whole seconds it already uses). One real observation shows two hosts with identical weekly values. Whether the 5-hour value, or a value from a much older response, is always identical is unverified; task 1.3 checks what can be checked.
+Decided (maintainer, 2026-12-04): exact comparison (the tap compares the stored number, the hub the whole seconds it already uses). One real observation shows two hosts with identical weekly values. Whether the 5-hour value, or a value from a much older response, is always identical is unverified; task 1.3 checks what can be checked.
+
+Task 1.3, what could be checked without comparing hosts (2026-12-04):
+- Weekly window: one observation of identical `resets_at` on two hosts (the one in `proposal.md`). Not re-checked.
+- 5-hour window: never compared. The real payloads recorded in `docs/spikes.md` carried `seven_day` only.
+- The Claude Code statusLine documentation (read 2026-12-04) gives `resets_at` as the epoch seconds when a window resets and does not promise that sessions or hosts receive the same value. It calls the 5-hour window "rolling"; whether its `resets_at` moves within a window is not stated.
+- The same page says Claude Code drops a window once its `resets_at` passes, and that the statusLine can be re-run with the data a session last received. The expired-payload rule in R3 is therefore a guard for older versions and clock differences.
 
 ## Relation to other changes
 
-- `warn-missing-statusline-tap` is unarchived and touches the same two capabilities. Its deltas only add requirements ("Missing tap detection", "Detection is read-only and private", "Earlier installs are recognised", "Missing tap is shown"). This change modifies "Slice-only atomic capture" and "Limits shown once per account" and adds differently named requirements. No requirement appears in both, so either archive order should apply cleanly.
-- Its code is already on `main`; this change builds on it and does not wait for its archive.
-- Interaction: a host that has lost its tap keeps sending its last `limits.json`. Its figure can now win for a shared reset time until that window resets. That is right while usage only rises, and is one more case for R6 after a real decrease.
-- This delta was written against `openspec/specs/` at `fe21a88`. Any other change that modifies either requirement before this one is archived must be reconciled by hand.
+- `warn-missing-statusline-tap` was archived on 2026-12-04, after this proposal was written. Its requirements are now in `openspec/specs/`. It only added requirements to the two capabilities this change touches, so no delta here needed rewording.
+- Re-checked at `bf66cb9`: "Slice-only atomic capture" and "Limits shown once per account" are unchanged since the proposal, the strict validation passes, and a trial archive on a throwaway copy of `openspec/` applied cleanly with all five specs valid.
+- Interaction with its feature: a host that has lost its tap keeps sending its last `limits.json`. Its figure can now win for a shared reset time until that window resets. That is right while usage only rises, and is one more case for R6 after a real decrease.
+- Any other change that modifies either requirement before this one is archived must be reconciled by hand.
 
 ## Risks / Trade-offs
 
@@ -150,25 +156,17 @@ Proposed: exact comparison (the tap compares the stored number, the hub the whol
 
 ## Open Questions
 
-Each has a recommendation, and the specs assume it. Record each answer under its R entry as `Decided:`.
+None. The ten questions put to the maintainer were all answered on 2026-12-04 by accepting the recommendation:
 
-1. Should the rule live in both the tap (one host, so a stale session cannot overwrite `limits.json`) and the hub (across hosts)?
-   Recommendation: both (R2). Either alone leaves one of the two overwrites in place.
-2. Should each window be judged separately and carry its own `captured_at`, closing TODO follow-up 22?
-   Recommendation: yes to both (R3, R4). One shared time would give a false age to a kept or carried window.
-3. When unexpired captures disagree on `resets_at`, which reset time wins: the one from the newest capture, or the latest `resets_at`?
-   Recommendation: the newest capture (R3). It follows an account switch at once; "latest wins" could pin another account's weekly figure for up to 7 days.
-4. Should an unexpired window always beat an expired one, even when the expired one was captured later, in both tap and hub?
-   Recommendation: yes. This changes the current scenario "Stale host's window expired": the bar is `unknown` only if no host of the account holds an unexpired window.
-5. Must `resets_at` match exactly, or within a tolerance?
-   Recommendation: exactly (R10). Add a tolerance only if real values are seen to differ.
-6. When the highest figure is older than the newest capture, what should `as of` show?
-   Recommendation: the age of the newest capture that reported the figure shown (R5), with no extra marker.
-7. How should a real decrease inside one window (plan change, provider correction, account change that keeps the reset time) or a wrong high value clear?
-   Recommendation: wait for the reset; document deleting `limits.json` (and a dead host's inbox file) as the manual way (R6). No time limit, no new command. The cost is up to 7 days of a too-high weekly bar.
-8. What should happen when hosts on different accounts share one `account` label?
-   Recommendation: nothing in code; document that a label means one account (R7).
-9. Is an optional per-window `captured_at` with `schema` unchanged, and `limits.captured_at` redefined as the newest window time, acceptable for mixed versions?
-   Recommendation: yes (R8). No minimum version and no upgrade order.
-10. Is it acceptable that two taps running at the same instant can still lose the higher figure?
-    Recommendation: yes, no lock (R9). It needs an exact overlap and mends at the next report of the higher figure.
+| Question | Subject | Recorded in |
+|---|---|---|
+| Q1 | Rule in both tap and hub | R2 |
+| Q2 | Windows judged separately, each with `captured_at` | R3, R4 |
+| Q3 | Newest capture picks the reset time | R3 |
+| Q4 | Unexpired beats expired | R3 |
+| Q5 | Exact `resets_at` match | R10 |
+| Q6 | `as of` is the age of the figure shown | R5 |
+| Q7 | Real decreases wait for the reset or a manual delete | R6 |
+| Q8 | Shared account labels are documented, not detected | R7 |
+| Q9 | Optional key, `schema` unchanged | R8 |
+| Q10 | No lock between simultaneous taps | R9 |

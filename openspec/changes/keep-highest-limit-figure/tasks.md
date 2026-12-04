@@ -1,12 +1,13 @@
-Verify command for every code group: `/usr/bin/python3 -m unittest discover -s tests` on macOS (system Python 3.9), `python3 -m unittest discover -s tests` on Linux. All test fixtures are synthetic. No code before group 1 is done.
+Verify command for every code group: `/usr/bin/python3 -m unittest discover -s tests` on macOS (system Python 3.9), `python3 -m unittest discover -s tests` on Linux. All test fixtures are synthetic. No code before group 1 is done: the answers are recorded and the maintainer said to proceed (2026-12-04); the HUMAN boxes are left for the maintainer.
 
 ## 1. HUMAN: proposal review
 
 Files: this change folder only. Acceptance: open questions answered. Verify: `openspec validate keep-highest-limit-figure --strict`.
 
-- [ ] 1.1 HUMAN: answer the 10 open questions in `design.md`; record each answer under its R entry as `Decided:`
-- [ ] 1.2 Update specs and these tasks for any answer that differs from the recommendation; verify with the validate command
-- [ ] 1.3 HUMAN: spike on reset times. On two hosts of one account, compare `resets_at` in `limits.json` for each window both hold for the same period. Pass: values identical. Fail: any difference, then reopen question 5 before coding. A window that cannot be observed on two hosts is recorded as unverified
+- [ ] 1.1 HUMAN: answer the 10 open questions in `design.md`; record each answer under its R entry as `Decided:` (answered 2026-12-04, all recommendations accepted, and recorded)
+- [x] 1.2 Update specs and these tasks for any answer that differs from the recommendation; verify with the validate command
+- [ ] 1.3 HUMAN: spike on reset times. On two hosts of one account, compare `resets_at` in `limits.json` for each window both hold for the same period. Pass: values identical. Fail: any difference, then reopen R10. A window that cannot be observed on two hosts is recorded as unverified
+  - Checked without a second host (2026-12-04): see "Task 1.3" under R10 in `design.md`. The comparison itself is not done
 
 ## 2. Tap merge rule and collect reader
 

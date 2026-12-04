@@ -14,7 +14,7 @@ The same overwrite exists on a single host: the tap replaces a stored window wit
 
 ## What Changes
 
-Maintainer decision (2026-12-04): among captures sharing a reset time, show the highest percentage. Everything else below is proposed and waits on the open questions in `design.md`.
+Maintainer decisions (2026-12-04): among captures sharing a reset time, show the highest percentage; and every recommendation of the proposal review was accepted. See the `Decided:` entries in `design.md`.
 
 - The tap keeps the stored percentage when a payload reports a lower one for the same window and `resets_at`.
 - The tap does not let an already expired window replace a stored one that has not reset.
