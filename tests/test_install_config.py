@@ -47,9 +47,13 @@ class ConfigCase(InstallCase):
         return json.loads(_read(self.cfg_path))
 
     def loaded_config(self):
-        """The Config as cli would build it from the file now (separate process in real life)."""
+        """The Config as cli would build it from the file now (separate process in real life).
+
+        The Claude dir must be named: load_config's default comes from the PROCESS home,
+        not the "HOME" in this mapping, and uninstall edits settings.json there."""
         return cfg.load_config({"GRID_FLEET_CONFIG": self.cfg_path,
-                                "GRID_FLEET_STATE_DIR": self.state, "HOME": self.home})
+                                "GRID_FLEET_STATE_DIR": self.state, "HOME": self.home,
+                                "GRID_FLEET_CLAUDE_DIR": os.path.join(self.home, ".claude")})
 
     def mode(self, path):
         return os.stat(path).st_mode & 0o777
