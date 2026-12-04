@@ -523,3 +523,60 @@ Verdict:
 - INCOMPLETE. Everything that could be checked matched, but the subagent half of the layout (the
   leaderboard, and subagent token totals) had no 2.1.333 data. 2.1.333 not added.
 - To finish: re-check once a 2.1.333 session on some host has run a subagent.
+  - Update 2026-12-04: done, 2.1.333 added. See "Re-check of Claude Code 2.1.333" below.
+
+## Re-check of Claude Code 2.1.333 (2026-12-04)
+
+Same Linux host, same read-only method (collector functions of `sources_claude.py` at `bf66cb9`, run
+in memory; `collect` itself not run). The CLI still reported 2.1.333.
+
+To produce the missing data, one short non-interactive task that launches exactly one
+general-purpose subagent was run there from an empty temporary directory, with the maintainer's
+approval. It exited 0. That run was reported by the requester of this check; the check itself started
+no session.
+
+Subagent half of the layout (1 subagent transcript with 2.1.333 lines):
+
+- Path is `<project>/<session>/subagents/agent-<id>.jsonl`. The parent `<project>/<session>.jsonl`
+  exists and holds 2.1.333 lines. The `subagents` directory held that file and its meta file only.
+- `agent-<id>.meta.json` exists, with a string `agentType` equal to `general-purpose`. Other fields
+  were present; the collector reads none of them.
+- 20 lines, 0 unparseable: 17 with `version` 2.1.333 and 3 without a `version`. All had a string
+  `agentId`; 15 had `isSidechain` true.
+- 1 usage line, on an `assistant` line, not a `<synthetic>` placeholder: string `message.id`,
+  `...sssZ` timestamp, four int token counts, same `usage` key names as the 2.1.333 main sessions.
+  Its `message.id` carries no usage in any other 2.1.333 file.
+- A `data-flow-records` line type, which has no `version` field, occurs in files from 2.1.328 on
+  this host (2,738 lines in 140 files). None carries `message.usage`.
+
+Whole 2.1.333 corpus (10 files: 9 main, 1 subagent; 57 assistant usage lines):
+
+- Only `assistant` lines carried `message.usage`. All 57 had a string `message.id`, a `...sssZ`
+  timestamp and four int token counts. `usage` key names equal those of every other version with
+  usage lines on this host, including the already tested 2.1.311. 0 unparseable lines.
+- All 26 files modified in the last 8 days (any version) are main (12) or subagent (14) paths.
+- Duplicate rule (2.3): rule (b) equals rule (c) in all 10 files (output tokens: every line 35,694;
+  rule (b) 16,739; rule (c) 16,739).
+- `claude agents --json`: exit 0, 0.23 s, 1 row with the same fields as above, `interactive`, `idle`,
+  live pid.
+
+Collector functions:
+
+- Cold 0.25 s, warm under 0.01 s, 26 files matched, no scan warnings, no `unknown` leaderboard rows.
+- `tokens.last_7d` (all four fields) equals an independent rule (c) recount of the same consumed bytes.
+- The 2.1.333 subagent entry is labelled with the meta file's `agentType`. It adds 1 invocation to
+  that leaderboard row, and its tokens to `tokens.last_7d`, matching its own rule (c) recount.
+
+Limits:
+
+- The subagent sample is 1 transcript with 1 usage line, from a non-interactive run, so the duplicate
+  rule was not exercised on a 2.1.333 subagent message split over several lines.
+- Not seen: a `busy`, `waiting` or `background` row.
+- Not checked: macOS, the `CLAUDE_CONFIG_DIR` relocation sub-check, statusLine `rate_limits`.
+
+Verdict:
+
+- PASS. 2.1.333 added to the tested list.
+- 2.1.319 unchanged (not added): a similar run on one of its hosts failed to authenticate (reported
+  by the requester of this check), so it produced no usable data.
+
