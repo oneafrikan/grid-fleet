@@ -75,6 +75,11 @@ Decided:
 - Never writes `settings.json`. Repair stays a human running `install --statusline`, with its existing diff and confirmation.
 - Lives in a new module (for example `grid_fleet/tapwatch.py`) that does not import `install`. The tap's import set is unchanged.
 
+Implementation bounds, added while building R4 and not yet reviewed by the maintainer:
+- A settings file over 1 MiB, a record over 64 KiB, and a command over 64 KiB that mentions `grid-fleet` are not parsed: "check failed" (record: unusable). `shlex` slows down badly on huge words.
+- Numbers in the settings file are skipped, not converted: a megabyte of digits takes seconds to convert.
+- Quoted words are opened to 3 levels below the command itself (R3's fixed depth).
+
 ### R5. Surfacing: fixed warning string, no schema change
 
 Decided: fixed warning strings in the snapshot `warnings`; the snapshot schema is unchanged.

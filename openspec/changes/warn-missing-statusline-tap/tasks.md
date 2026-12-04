@@ -11,11 +11,11 @@ Files: this change folder only. Acceptance: open questions answered. Verify: `op
 
 Files: `grid_fleet/tapwatch.py` (new), `grid_fleet/snapshot.py`, `tests/test_tapwatch.py` (new), `tests/test_collect.py`. Acceptance: every scenario in `specs/limits-capture/spec.md` has a passing test. Needs group 1.
 
-- [ ] 2.1 Add the record read/add/remove helpers (0600, atomic, unusable file counts as empty) without importing `install`; verify with unit tests for absent, empty, corrupt and unwritable record
-- [ ] 2.2 Add the read-only presence check (present, missing, check failed), including inline chaining; verify with a table test over direct, inline, indirect wrapper script (missing), replaced, absent statusLine, absent file, invalid JSON, non-regular file and unsplittable command
-- [ ] 2.3 Wire adoption, one-time inference and the two fixed warnings into `collect`; verify with the adoption, inference, multi-directory and timer-environment scenarios, and that a record write failure still exits 0
-- [ ] 2.4 Add the leak and read-only test: distinctive strings in the settings file and replacing command appear nowhere in snapshot, stdout or stderr, and the settings file's bytes and mtime are unchanged
-- [ ] 2.5 Verify the tap's import-set test still passes unchanged
+- [x] 2.1 Add the record read/add/remove helpers (0600, atomic, unusable file counts as empty) without importing `install`; verify with unit tests for absent, empty, corrupt and unwritable record
+- [x] 2.2 Add the read-only presence check (present, missing, check failed), including inline chaining; verify with a table test over direct, inline, indirect wrapper script (missing), replaced, absent statusLine, absent file, invalid JSON, non-regular file and unsplittable command
+- [x] 2.3 Wire adoption, one-time inference and the two fixed warnings into `collect`; verify with the adoption, inference, multi-directory and timer-environment scenarios, and that a record write failure still exits 0
+- [x] 2.4 Add the leak and read-only test: distinctive strings in the settings file and replacing command appear nowhere in snapshot, stdout or stderr, and the settings file's bytes and mtime are unchanged
+- [x] 2.5 Verify the tap's import-set test still passes unchanged
 
 ## 3. Install and uninstall keep the record
 

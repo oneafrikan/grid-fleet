@@ -1,0 +1,256 @@
+"""Missing-tap watch: the record of where the statusLine tap is installed, and the check.
+
+An installed tap can vanish from Claude Code's settings.json (another tool replaces
+`statusLine.command`) and limits capture then stops silently. So grid-fleet remembers
+which settings files it put the tap into, and `collect` looks at them on every tick.
+
+Rules this module keeps (change `warn-missing-statusline-tap`, design.md R1-R4):
+
+  - READ-ONLY on settings files. The only thing written here is grid-fleet's own record,
+    <state_dir>/statusline-taps.json. Repair is `install --statusline`, run by a human.
+  - settings.json can hold secrets: only `statusLine.command` is looked at, and nothing
+    from the file leaves this module except one of three fixed result words.
+  - The record holds file paths. It is local state and is never put in a snapshot.
+  - `collect` must never fail because of this: the files read here may be anything.
+  - Does not import `install` (push imports snapshot, install imports push), and is not
+    imported by the tap.
+
+API:
+
+    collect_warnings(config) -> list     fixed warning strings for the snapshot
+    command_has_tap(command) -> bool     is a `grid-fleet tap --` call written in it?
+    probe(settings_path) -> PRESENT | MISSING | FAILED
+    read_record(state_dir) -> Record
+    is_watched(state_dir, path, saved_original) -> bool
+    add(state_dir, path) / remove(state_dir, path)      raise OSError / ValueError
+"""
+
+import collections
+import json
+import os
+import shlex
+import stat
+
+from grid_fleet.sources_claude import atomic_write_json
+
+SETTINGS_FILE = "settings.json"
+RECORD_FILE = "statusline-taps.json"
+RECORD_SCHEMA = 1
+
+# WIRE CONTRACT: the hub matches the first string exactly. Never reword either one without
+# a compatibility plan. Both are fixed on purpose: no path, count or command text.
+WARN_TAP_MISSING = "statusLine tap missing"
+WARN_TAP_CHECK_FAILED = "statusLine tap check failed"
+
+PRESENT, MISSING, FAILED = "present", "missing", "failed"
+
+# Bounds. The settings file is the user's (or another tool's), so reading and parsing it
+# must be cheap whatever it holds. Real files are a few KiB.
+MAX_SETTINGS_BYTES = 1024 * 1024
+MAX_RECORD_BYTES = 64 * 1024
+# shlex is pure Python and slows down badly on a huge single word, so a longer command is
+# not split: it is reported as "check failed", never guessed at.
+MAX_COMMAND_CHARS = 64 * 1024
+# How many levels of quoting are opened looking for the call (the command itself is one).
+MAX_DEPTH = 4
+
+_SCRIPT_NAME = "grid-fleet"
+
+# Record states. ABSENT is the only one that allows inferring an earlier install.
+ABSENT, UNUSABLE, OK = "absent", "unusable", "ok"
+Record = collections.namedtuple("Record", "state paths")
+
+
+# --- reading files safely --------------------------------------------------------
+
+
+def _read_regular(path: str, limit: int) -> bytes:
+    """The bytes of a regular file of at most `limit` bytes.
+
+    Raises OSError if it cannot be opened or read, ValueError if it is not a regular file
+    or is too big. O_NONBLOCK so that a FIFO at the path cannot hang the timer; the type is
+    checked on the open descriptor, so it cannot change between check and read. Symlinks are
+    followed (dotfile managers link settings.json).
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read(limit + 1)  # +1 tells "exactly at the cap" from "over it"
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise ValueError("file too large")
+    return data
+
+
+def _skip_number(_text: str) -> int:
+    """Numbers are never needed here, and converting a megabyte of digits takes seconds."""
+    return 0
+
+
+def _load_json(path: str, limit: int, **hooks) -> object:
+    """Parse a file read by _read_regular. Raises OSError, ValueError or RecursionError."""
+    return json.loads(_read_regular(path, limit).decode("utf-8"), **hooks)
+
+
+# --- presence --------------------------------------------------------------------
+
+
+def _scan(command: str, depth: int) -> bool:
+    try:
+        words = shlex.split(command)
+    except ValueError:  # unbalanced quote or trailing backslash: cannot be split
+        return False
+    for i, word in enumerate(words):
+        if os.path.basename(word) == _SCRIPT_NAME and words[i + 1:i + 3] == ["tap", "--"]:
+            return True
+    if depth >= MAX_DEPTH:
+        return False
+    # A word with white space in it was quoted: it may be a whole command line handed to
+    # `sh -c` or to another tool's chaining option.
+    return any(_scan(w, depth + 1) for w in words
+               if _SCRIPT_NAME in w and any(c.isspace() for c in w))
+
+
+def command_has_tap(command: str) -> bool:
+    """True when `grid-fleet tap --` is written in `command`, at the head or inline.
+
+    Looser than install's recogniser (wrapper at the head only), which stays the only thing
+    that may rewrite or restore a command. Scripts, files and variables are not followed.
+    Over-long commands answer False here; probe() reports those as FAILED.
+    """
+    # Cheap test first: without the name there is nothing to find, however long it is.
+    if _SCRIPT_NAME not in command or len(command) > MAX_COMMAND_CHARS:
+        return False
+    return _scan(command, 1)
+
+
+def probe(path: str) -> str:
+    """PRESENT, MISSING or FAILED for one settings file. Reads only; never raises for
+    anything the file system or the file's content can do."""
+    try:
+        data = _load_json(path, MAX_SETTINGS_BYTES, parse_int=_skip_number,
+                          parse_float=_skip_number)
+    except (FileNotFoundError, NotADirectoryError):
+        return MISSING
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return FAILED
+    if not isinstance(data, dict):
+        return FAILED
+    status_line = data.get("statusLine")
+    command = status_line.get("command") if isinstance(status_line, dict) else None
+    if not isinstance(command, str):
+        return MISSING
+    if len(command) > MAX_COMMAND_CHARS and _SCRIPT_NAME in command:
+        return FAILED  # may well hold the call; saying "missing" would be a guess
+    return PRESENT if command_has_tap(command) else MISSING
+
+
+# --- the record ------------------------------------------------------------------
+
+
+def record_path(state_dir: str) -> str:
+    return os.path.join(state_dir, RECORD_FILE)
+
+
+def read_record(state_dir: str) -> Record:
+    """The record. A file that exists but cannot be used is UNUSABLE with no paths: it
+    counts as empty and, unlike ABSENT, blocks inference. Entries that are not absolute
+    path strings are dropped."""
+    path = record_path(state_dir)
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return Record(ABSENT, [])
+    except (OSError, ValueError):
+        return Record(UNUSABLE, [])
+    try:
+        data = _load_json(path, MAX_RECORD_BYTES)
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return Record(UNUSABLE, [])
+    if not isinstance(data, dict):
+        return Record(UNUSABLE, [])
+    schema, entries = data.get("schema"), data.get("settings")
+    # `True == 1` in Python; a boolean schema is not schema 1.
+    if isinstance(schema, bool) or schema != RECORD_SCHEMA or not isinstance(entries, list):
+        return Record(UNUSABLE, [])
+    # A dict as an ordered set: duplicates dropped, order kept.
+    paths = dict.fromkeys(e for e in entries
+                          if isinstance(e, str) and os.path.isabs(e) and "\0" not in e)
+    return Record(OK, list(paths))
+
+
+def _write_record(state_dir: str, paths: list) -> None:
+    if not state_dir:  # never fall back to the current directory
+        raise OSError("no state directory")
+    # atomic_write_json: tmp + rename, mode 0600.
+    atomic_write_json(record_path(state_dir), {"schema": RECORD_SCHEMA, "settings": paths})
+
+
+def add(state_dir: str, settings: str) -> None:
+    """Record a settings file. No write when it is already there. Raises OSError/ValueError."""
+    record = read_record(state_dir)
+    settings = os.path.abspath(settings)
+    if record.state == OK and settings in record.paths:
+        return
+    _write_record(state_dir, [p for p in record.paths if p != settings] + [settings])
+
+
+def remove(state_dir: str, settings: str) -> None:
+    """Forget a settings file. Always leaves a record file behind (empty if nothing else is
+    recorded): its presence is what stops collect inferring the install again."""
+    record = read_record(state_dir)
+    settings = os.path.abspath(settings)
+    if record.state == OK and settings not in record.paths:
+        return
+    _write_record(state_dir, [p for p in record.paths if p != settings])
+
+
+def _inferred(record: Record, saved_original: object) -> bool:
+    """An install that predates the record: no record file at all, and a saved original."""
+    return record.state == ABSENT and isinstance(saved_original, str) and saved_original != ""
+
+
+def is_watched(state_dir: str, settings: str, saved_original: object) -> bool:
+    """Would collect watch this file? Recorded, or recognised from the config only."""
+    record = read_record(state_dir)
+    return os.path.abspath(settings) in record.paths or _inferred(record, saved_original)
+
+
+# --- collect ---------------------------------------------------------------------
+
+
+def _check(config) -> list:
+    if not config.state_dir:
+        return []
+    record = read_record(config.state_dir)
+    watched = list(record.paths)
+    results = {}
+    if config.claude_dir:  # never guess a Claude directory
+        current = os.path.abspath(os.path.join(config.claude_dir, SETTINGS_FILE))
+        if current not in watched:
+            results[current] = probe(current)
+            # Adopt a tap seen here; infer one lost before the record existed.
+            if results[current] == PRESENT or _inferred(record, config.statusline_original):
+                watched.append(current)
+                try:
+                    add(config.state_dir, current)  # re-reads, so a racing uninstall mostly wins
+                except (OSError, ValueError):
+                    pass  # still warn this run; the next run tries again
+    found = {results[p] if p in results else probe(p) for p in watched}
+    warnings = []
+    if MISSING in found:
+        warnings.append(WARN_TAP_MISSING)
+    if FAILED in found:
+        warnings.append(WARN_TAP_CHECK_FAILED)
+    return warnings
+
+
+def collect_warnings(config) -> list:
+    """The tap warnings for one collect run: each fixed string at most once."""
+    try:
+        return _check(config)
+    except Exception:  # last resort: this feature must never cost a snapshot
+        return [WARN_TAP_CHECK_FAILED]

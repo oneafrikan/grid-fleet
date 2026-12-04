@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,8 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+
+from helpers.synthetic_snapshot import snapshot_tree
 
 from helpers.claude_tree import (
     SYNTH_CWD,
@@ -36,7 +39,7 @@ from helpers.claude_tree import (
 )
 
 from grid_fleet import config as cfg
-from grid_fleet import snapshot, sources_claude
+from grid_fleet import install, snapshot, sources_claude, tapwatch
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -1115,6 +1118,263 @@ class TestPrivacy(CollectBase):
         self.assertEqual(set(snap), {"schema", "agent", "agent_version", "host", "account", "collected_at",
                                      "interval_s", "sessions", "tokens", "agents", "limits", "warnings"})
         self.assertTrue(re.match(r"^[A-Za-z0-9._-]+$", snap["host"]))
+
+
+class TestStatuslineTapWatch(CollectBase):
+    """limits-capture delta of change `warn-missing-statusline-tap`: missing tap detection,
+    read-only and private, and earlier installs (tasks 2.3 and 2.4).
+
+    The settings file is synthetic and lives in the temp Claude tree.
+    """
+
+    MISSING = "statusLine tap missing"  # literals on purpose: this is the wire contract
+    FAILED = "statusLine tap check failed"
+    WRAPPER = install.tap_command("/opt/synth/bin/python3", "/srv/synth/clone/bin/grid-fleet",
+                                  "~/bin/synth-statusline.sh")
+
+    def setUp(self):
+        super().setUp()
+        self.settings = os.path.join(self.tree.claude_dir, "settings.json")
+
+    def write_settings(self, command=None, text=None, path=None):
+        path = path or self.settings
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if text is None:
+            body = {} if command is None else {"statusLine": {"type": "command",
+                                                              "command": command}}
+            text = json.dumps(body)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def record(self):
+        return tapwatch.read_record(self.state)
+
+    def watch(self, *paths):
+        for path in paths or (self.settings,):
+            tapwatch.add(self.state, path)
+
+    def tap_warnings(self, config=None):
+        return [w for w in self.collect(config)["warnings"] if w.startswith("statusLine")]
+
+    def run_collect(self, config=None):
+        """`grid-fleet collect`: (exit code, snapshot file text, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = snapshot.collect_main(config or self.config, None)
+        with open(os.path.join(self.state, "snapshot.json")) as fh:
+            text = fh.read()
+        return rc, text, out.getvalue(), err.getvalue()
+
+    # -- Requirement: Missing tap detection -------------------------------------
+
+    def test_replaced_by_another_command(self):
+        self.watch()
+        self.write_settings("~/bin/other-tool-hook.sh")
+        rc, text, _out, _err = self.run_collect()
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(text)["warnings"], [self.MISSING])
+        self.assertEqual(json.loads(text)["schema"], 1)
+
+    def test_statusline_removed_or_file_gone(self):
+        self.watch()
+        self.write_settings(None)
+        self.assertEqual(self.tap_warnings(), [self.MISSING])
+        os.remove(self.settings)
+        self.assertEqual(self.tap_warnings(), [self.MISSING])
+
+    def test_tap_intact(self):
+        self.watch()
+        self.write_settings(self.WRAPPER)
+        self.assertEqual(self.tap_warnings(), [])
+
+    def test_inline_chaining(self):
+        self.watch()
+        self.write_settings("synth-hud --chain " + shlex.quote(self.WRAPPER))
+        self.assertEqual(self.tap_warnings(), [])
+
+    def test_indirect_chaining(self):
+        script = os.path.join(self.work, "wrapper.sh")
+        with open(script, "w") as fh:
+            fh.write("#!/bin/sh\n" + self.WRAPPER + "\n")
+        self.watch()
+        self.write_settings(script)  # the script is not followed
+        self.assertEqual(self.tap_warnings(), [self.MISSING])
+
+    def test_never_installed(self):
+        for command in (None, "~/bin/synth-statusline.sh"):
+            self.write_settings(command)
+            self.assertEqual(self.tap_warnings(), [])
+        os.remove(self.settings)
+        self.assertEqual(self.tap_warnings(), [])
+        self.assertEqual(self.record().state, tapwatch.ABSENT)  # and nothing is recorded
+
+    def test_settings_unreadable(self):
+        self.watch()
+        self.write_settings(text="{broken")
+        rc, text, _out, _err = self.run_collect()
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(text)["warnings"], [self.FAILED])
+
+    def test_hostile_settings_files_never_fail_collect(self):
+        self.watch()
+        makers = (
+            lambda: self.write_settings(text="[" * 500000),
+            lambda: self.write_settings(text=" " * (2 * tapwatch.MAX_SETTINGS_BYTES)),
+            lambda: os.mkfifo(self.settings),
+            lambda: os.mkdir(self.settings),
+            lambda: os.symlink("/dev/zero", self.settings),
+        )
+        for i, make in enumerate(makers):
+            with self.subTest(case=i):
+                make()
+                rc, text, _out, _err = self.run_collect()
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(text)["warnings"], [self.FAILED])
+                if os.path.isdir(self.settings) and not os.path.islink(self.settings):
+                    os.rmdir(self.settings)
+                else:
+                    os.remove(self.settings)
+
+    def test_an_unexpected_error_in_the_check_does_not_fail_collect(self):
+        with mock.patch.object(tapwatch, "_check", side_effect=RuntimeError("synthetic")):
+            rc, text, _out, err = self.run_collect()
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(text)["warnings"], [self.FAILED])
+        self.assertNotIn("synthetic", err)
+
+    def test_several_claude_directories(self):
+        second = os.path.join(self.work, "second", "settings.json")
+        third = os.path.join(self.work, "third", "settings.json")
+        self.watch(self.settings, second, third)
+        self.write_settings(self.WRAPPER)
+        self.write_settings("other", path=second)
+        self.write_settings("other", path=third)
+        self.assertEqual(self.tap_warnings(), [self.MISSING])  # once, whatever the count
+        self.write_settings(text="{broken", path=third)
+        self.assertEqual(self.tap_warnings(), [self.MISSING, self.FAILED])
+
+    def test_timer_environment_checks_the_recorded_file(self):
+        # Installed into a non-default directory; the timer's own Claude directory has
+        # some other statusLine and nothing points it at the recorded one.
+        elsewhere = os.path.join(self.work, "nondefault", "settings.json")
+        self.write_settings("~/bin/unrelated.sh")
+        self.watch(elsewhere)
+        self.write_settings(self.WRAPPER, path=elsewhere)
+        self.assertEqual(self.tap_warnings(), [])
+        self.write_settings("replaced", path=elsewhere)
+        self.assertEqual(self.tap_warnings(), [self.MISSING])
+        self.assertEqual(self.record().paths, [elsewhere])  # own directory not added
+
+    # -- Requirement: Detection is read-only and private --------------------------
+
+    def test_settings_untouched_in_any_condition(self):
+        bodies = (("intact", json.dumps({"statusLine": {"command": self.WRAPPER}})),
+                  ("replaced", '{"statusLine": {"command": "other"}}'),
+                  ("none", "{}"), ("broken", "{broken"))
+        for label, body in bodies:
+            for recorded in (False, True):
+                with self.subTest(label, recorded=recorded):
+                    if os.path.exists(tapwatch.record_path(self.state)):
+                        os.remove(tapwatch.record_path(self.state))
+                    self.write_settings(text=body)
+                    os.utime(self.settings, (NOW - 999, NOW - 999))
+                    if recorded:
+                        self.watch()
+                    config = self.make_config({"statusline_original": "echo old"})
+                    before = snapshot_tree(self.tree.claude_dir)
+                    with open(config.config_path, "rb") as fh:
+                        config_before = fh.read()
+                    self.collect(config)
+                    # Same bytes, same mtime, no file added beside it.
+                    self.assertEqual(snapshot_tree(self.tree.claude_dir), before)
+                    with open(config.config_path, "rb") as fh:
+                        self.assertEqual(fh.read(), config_before)
+
+    def test_nothing_from_the_settings_file_or_command_leaves_the_machine(self):
+        secrets = ["SYNTHSECRET-env-token", "SYNTHSECRET-permission",
+                   "/synthsecret/replacing/tool", "SYNTHSECRET-flag", "SYNTHSECRET-original"]
+        body = json.dumps({
+            "env": {"API": secrets[0]}, "permissions": {"allow": [secrets[1]]},
+            "statusLine": {"type": "command", "command": "%s --%s" % (secrets[2], secrets[3])}})
+        config = self.make_config({"statusline_original": secrets[4]})
+        for text, want in ((body, self.MISSING), (body[:-1], self.FAILED)):  # [:-1]: parse error
+            self.write_settings(text=text)
+            rc, snap, out, err = self.run_collect(config)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(snap)["warnings"], [want])
+            for needle in secrets + ["SYNTHSECRET", "synthsecret", "settings.json", self.work,
+                                     self.tree.root, tapwatch.RECORD_FILE, "Expecting"]:
+                for where in (snap, out, err):
+                    self.assertNotIn(needle, where)
+        # The record holds the path locally; the snapshot has no key for it.
+        self.assertEqual(self.record().paths, [self.settings])
+
+    # -- Requirement: Earlier installs are recognised ----------------------------
+
+    def test_intact_tap_is_adopted_and_warns_when_later_replaced(self):
+        self.write_settings(self.WRAPPER)
+        self.assertEqual(self.tap_warnings(), [])
+        self.assertEqual(self.record().paths, [self.settings])
+        self.write_settings("replaced")
+        self.assertEqual(self.tap_warnings(), [self.MISSING])
+
+    def test_already_lost_before_upgrade(self):
+        self.write_settings("replaced")
+        config = self.make_config({"statusline_original": "echo old"})
+        self.assertEqual(self.tap_warnings(config), [self.MISSING])
+        self.assertEqual(self.record().paths, [self.settings])
+
+    def test_forgotten_stays_forgotten(self):
+        self.write_settings("replaced")
+        tapwatch.remove(self.state, self.settings)  # an empty record file
+        config = self.make_config({"statusline_original": "echo old"})
+        self.assertEqual(self.tap_warnings(config), [])
+        self.assertEqual(self.record(), (tapwatch.OK, []))
+
+    def test_unusable_record_blocks_inference_and_is_rewritten_on_observation(self):
+        os.makedirs(self.state)
+        with open(tapwatch.record_path(self.state), "w") as fh:
+            fh.write("{broken")
+        config = self.make_config({"statusline_original": "echo old"})
+        self.write_settings("replaced")
+        self.assertEqual(self.tap_warnings(config), [])
+        self.assertEqual(self.record().state, tapwatch.UNUSABLE)
+        self.write_settings(self.WRAPPER)
+        self.assertEqual(self.tap_warnings(config), [])
+        self.assertEqual(self.record(), (tapwatch.OK, [self.settings]))
+
+    def test_a_record_made_before_the_first_collect_ends_inference(self):
+        # What `install --statusline` in another directory leaves behind (the real install
+        # flow is in test_install_statusline.py). This directory is then never inferred.
+        elsewhere = os.path.join(self.work, "dir-a", "settings.json")
+        self.write_settings(self.WRAPPER, path=elsewhere)
+        self.watch(elsewhere)
+        self.write_settings("replaced")
+        config = self.make_config({"statusline_original": "echo old"})
+        self.assertEqual(self.tap_warnings(config), [])
+        self.assertEqual(self.record().paths, [elsewhere])
+
+    def test_leftover_capture(self):
+        os.makedirs(self.state)
+        with open(os.path.join(self.state, "limits.json"), "w") as fh:
+            json.dump(TestLimitsSection.GOOD, fh)
+        self.write_settings("replaced")
+        for extra in ({}, {"statusline_original": None}, {"statusline_original": ""}):
+            self.assertEqual(self.tap_warnings(self.make_config(extra)), [], extra)
+        self.assertEqual(self.record().state, tapwatch.ABSENT)
+
+    def test_record_write_failure_does_not_fail_the_run(self):
+        config = self.make_config({"statusline_original": "echo old"})
+        for command, want in (("replaced", [self.MISSING]), (self.WRAPPER, [])):
+            self.write_settings(command)
+            with mock.patch.object(tapwatch, "atomic_write_json",
+                                   side_effect=OSError(13, "synthetic")):
+                rc, text, _out, err = self.run_collect(config)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(text)["warnings"], want)
+            self.assertEqual(err, "")
+            self.assertEqual(self.record().state, tapwatch.ABSENT)
 
 
 class TestLimitsSection(CollectBase):

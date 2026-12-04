@@ -11,6 +11,7 @@ Settings content is synthetic.
 These are the author's own self-checks, not independent verification.
 """
 
+import ast
 import json
 import os
 import shlex
@@ -23,6 +24,8 @@ from grid_fleet import install
 from grid_fleet import config as cfg
 
 from test_install import PY, SCRIPT, FakeRunner, InstallCase, _read, _readb
+
+PKG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "grid_fleet")
 
 ORIGINAL = "~/bin/synth-statusline.sh --compact"
 
@@ -666,13 +669,27 @@ class TestNeverSilent(StatuslineCase):
         # The timer apply writes interval_s/hub/account (and nothing statusLine related).
         self.assertNotIn("statusline_original", json.loads(_read(self.cfg_path)))
 
-    def test_only_install_py_knows_about_settings_json(self):
-        pkg = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "grid_fleet")
-        for name in sorted(os.listdir(pkg)):
-            if name.endswith(".py") and name != "install.py":
-                with open(os.path.join(pkg, name)) as fh:
+    def test_only_install_and_tapwatch_know_about_settings_json(self):
+        # install.py may write it (after a "y"); tapwatch.py may only read it (next test).
+        for name in sorted(os.listdir(PKG)):
+            if name.endswith(".py") and name not in ("install.py", "tapwatch.py"):
+                with open(os.path.join(PKG, name)) as fh:
                     self.assertNotIn("settings.json", fh.read(), name)
+
+    def test_tapwatch_has_no_way_to_write_a_settings_file(self):
+        # Static audit: no builtin open, no write flags, no rename/remove, and the one
+        # writer it calls is only ever pointed at grid-fleet's own record.
+        with open(os.path.join(PKG, "tapwatch.py")) as fh:
+            tree = ast.parse(fh.read())
+        nodes = list(ast.walk(tree))
+        attrs = {n.attr for n in nodes if isinstance(n, ast.Attribute)}
+        self.assertFalse(attrs & {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND",
+                                  "replace", "rename", "remove", "unlink", "write",
+                                  "makedirs", "mkdir", "chmod", "utime"})
+        calls = [n for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        self.assertNotIn("open", [c.func.id for c in calls])
+        writes = [c for c in calls if c.func.id == "atomic_write_json"]
+        self.assertEqual([c.args[0].func.id for c in writes], ["record_path"])
 
 
 class TestTapCommandForm(unittest.TestCase):
