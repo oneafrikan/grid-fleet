@@ -30,8 +30,8 @@ Files: `grid_fleet/install.py`, `tests/test_install_statusline.py`. Acceptance: 
 
 Files: `grid_fleet/hub.py`, `grid_fleet/view.py`, `tests/test_hub.py`, `tests/test_view_render.py`. Acceptance: every scenario in `specs/hub-view-tui/spec.md` has a passing test. Needs group 1; uses the shared warning constant from group 2, or defines it if built first.
 
-- [ ] 4.1 Derive a per-host flag in the hub reader from an exact warning match, fresh hosts only; verify with non-list, hostile and stale snapshot tests
-- [ ] 4.2 Render the line under the host row; verify render tests at 60, 100 and 140 columns, ASCII, `NO_COLOR` and a truncated hosts table
+- [x] 4.1 Derive a per-host flag in the hub reader from an exact warning match, fresh hosts only; verify with non-list, hostile and stale snapshot tests
+- [x] 4.2 Render the line under the host row; verify render tests at 60, 100 and 140 columns, ASCII, `NO_COLOR` and a truncated hosts table
 
 ## 5. Docs
 

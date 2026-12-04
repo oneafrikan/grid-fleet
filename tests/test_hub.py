@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 
-from grid_fleet import hub
+from grid_fleet import hub, tapwatch
 from helpers import synthetic_snapshot as syn
 from helpers.synthetic_snapshot import (NOW, NULL, limit_window, make_limits, make_snapshot,
                                         write_inbox_file)
@@ -322,6 +322,44 @@ class TestAggregation(HubCase):
         h = self.host(self.read(), "alpha")
         self.assertIsNone(h.cache_24h)
         self.assertEqual(h.out_24h, 412000)
+
+
+class TestTapMissingFlag(HubCase):
+    """Change `warn-missing-statusline-tap`, task 4.1: a per-host flag from an EXACT match
+    of the fixed warning string, fresh hosts only. The literal below is the wire contract."""
+
+    WARNING = "statusLine tap missing"
+
+    def flag(self, warnings, age_s=180):
+        snap = make_snapshot("alpha")
+        snap["warnings"] = warnings
+        self.put("alpha", snap, age_s=age_s)
+        return self.host(self.read(), "alpha").tap_missing
+
+    def test_exact_warning_among_others_sets_the_flag(self):
+        self.assertIs(self.flag([self.WARNING]), True)
+        self.assertIs(self.flag(["claude 9.9.9 not in tested versions", self.WARNING]), True)
+
+    def test_collect_and_hub_use_the_same_string(self):
+        self.assertEqual(tapwatch.WARN_TAP_MISSING, self.WARNING)
+
+    def test_other_and_near_miss_strings_do_not(self):
+        for warnings in ([], ["statusLine tap check failed"], [self.WARNING + " "],
+                         [self.WARNING + ": /synth/path"], ["STATUSLINE TAP MISSING"],
+                         [[self.WARNING]], [{self.WARNING: 1}], [None, 7, True]):
+            self.assertIs(self.flag(warnings), False, warnings)
+
+    def test_a_warnings_value_that_is_not_a_list_is_no_warning(self):
+        for warnings in (None, self.WARNING, {self.WARNING: 1}, 7, True, 1.5):
+            self.assertIs(self.flag(warnings), False, warnings)
+        snap = make_snapshot("alpha")
+        del snap["warnings"]  # absent altogether
+        self.put("alpha", snap)
+        self.assertIs(self.host(self.read(), "alpha").tap_missing, False)
+
+    def test_stale_and_never_reported_hosts_never_carry_it(self):
+        self.assertIs(self.flag([self.WARNING], age_s=41 * 60), False)
+        self.assertIs(self.host(self.read(expected=["gamma"]), "gamma").tap_missing, False)
 
 
 class TestSignatureAndReadOnly(HubCase):

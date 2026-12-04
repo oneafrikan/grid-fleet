@@ -860,6 +860,103 @@ class TestViewMain(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestTapMissingLine(RenderCase):
+    """hub-view-tui delta of change `warn-missing-statusline-tap`, task 4.2."""
+
+    WARNING = "statusLine tap missing"
+    SIZES = (60, 100, 140)
+
+    def put_warned(self, host, warnings=None, **kw):
+        self.put(host, warnings=[self.WARNING] if warnings is None else warnings, **kw)
+
+    def lines_with_warning(self, texts):
+        return [i for i, t in enumerate(texts) if self.WARNING in t]
+
+    def test_line_sits_under_the_affected_host_only_at_every_width(self):
+        self.put("alpha")
+        self.put_warned("beta")
+        self.put("gamma")
+        for width in self.SIZES:
+            for ascii_mode in (False, True):
+                with self.subTest(width=width, ascii=ascii_mode):
+                    texts = self.text(width=width, height=30, ascii_mode=ascii_mode)
+                    (at,) = self.lines_with_warning(texts)
+                    beta = texts.index(self.row(texts, "beta"))
+                    gamma = texts.index(self.row(texts, "gamma"))
+                    # beta's figures, its in+cache line, then the warning, then gamma.
+                    self.assertEqual((at, gamma), (beta + 2, beta + 3))
+                    self.assertEqual(texts[at][1:-1].rstrip(), "   statusLine tap missing")
+                    self.assertTrue(all(len(t) == width for t in texts))
+                    if ascii_mode:
+                        self.assertTrue(all(ord(c) < 128 for c in "".join(texts)))
+
+    def test_warning_colour(self):
+        self.put_warned("alpha")
+        self.assertEqual(self.span_tag(self.lines(), self.WARNING), view.WARN)
+
+    def test_no_color_still_shows_the_text(self):
+        self.put_warned("alpha")
+        lines = self.lines(color=False)
+        self.assertIn(self.WARNING, "\n".join(view.plain_text(lines)))
+        self.assertEqual(self.span_tag(lines, self.WARNING), view.PLAIN)
+
+    def test_host_without_an_in_cache_line_still_gets_it(self):
+        self.put_warned("alpha", tokens=NULL)
+        texts = self.text()
+        self.assertEqual(self.lines_with_warning(texts),
+                         [texts.index(self.row(texts, "alpha")) + 1])
+
+    def test_limits_fed_by_another_host_do_not_hide_it(self):
+        self.put_warned("alpha")
+        self.put("beta", limits=syn.make_limits(NOW - 120,
+                                                five_hour=syn.limit_window(42.0, NOW + 3600)))
+        texts = self.text()
+        strip = "\n".join(texts[:texts.index([t for t in texts if "HOSTS" in t][0])])
+        self.assertIn("42%", strip)
+        (at,) = self.lines_with_warning(texts)
+        self.assertLess(texts.index(self.row(texts, "alpha")), at)
+        self.assertLess(at, texts.index(self.row(texts, "beta")))
+
+    def test_stale_host_shows_only_unknown_and_age(self):
+        self.put_warned("alpha", age_s=41 * 60)
+        texts = self.text(expected=["gamma"])
+        self.assertEqual(self.lines_with_warning(texts), [])
+        self.assertEqual(self.row(texts, "alpha").strip("│ ").split(),
+                         ["alpha", "unknown", "stale", "41m"])
+
+    def test_other_and_hostile_warnings_never_reach_the_screen(self):
+        hostile = "\x1b[31mSYNTHHOSTILE /synth/secret/path " + "x" * 500
+        self.put("alpha", warnings=[hostile, "statusLine tap check failed",
+                                    self.WARNING + " SYNTHHOSTILE", {"SYNTHHOSTILE": 1}])
+        for host, value in (("beta", "SYNTHHOSTILE " + self.WARNING),
+                            ("gamma", {self.WARNING: "SYNTHHOSTILE"}), ("delta", 7)):
+            self.put(host, warnings=value)
+        out = "\n".join(self.text(width=140, height=40))
+        for needle in ("SYNTHHOSTILE", "\x1b", "check failed", self.WARNING):
+            self.assertNotIn(needle, out)
+        self.assertIn("4 of 4 hosts fresh", out)
+
+    def test_counts_against_the_rows_of_a_truncated_hosts_table(self):
+        for i in range(12):
+            self.put_warned("host%02d" % i)
+        for width in self.SIZES:
+            texts = self.text(width=width, height=16)
+            self.assertLessEqual(len(texts), 16)
+            out = "\n".join(texts)
+            shown = sum(1 for i in range(12) if "host%02d " % i in out)
+            # Every host shown brings its warning with it; blocks are never split.
+            self.assertEqual(len(self.lines_with_warning(texts)), shown)
+            self.assertIn("%d more hosts not shown" % (12 - shown), out)
+            self.assertTrue(any(t.strip("│ ").startswith("total") for t in texts))
+            self.assertIn("12 of 12 hosts fresh", out)
+
+    def test_the_extra_rows_push_hosts_out(self):
+        for i in range(4):  # four plain hosts just fit at height 20 (see TestSizes)
+            self.put_warned("host%d" % i)
+        out = "\n".join(self.text(width=80, height=20))
+        self.assertIn("more hosts not shown", out)
+
+
 class TestReadOnlyNoNetwork(RenderCase):
     def setUp(self):
         super().setUp()
