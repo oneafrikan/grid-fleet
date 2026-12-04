@@ -35,8 +35,9 @@ Meaning never depends on colour: stale rows say `unknown` and `stale 41m`, never
 reported rows say `(never reported)`; limit bars always print their percentage, the
 reset time and `as of <age> ago`, and an unknown window says `unknown`.
 
-The sparkline + subagent leaderboard panel (task 6.2) sits between the total row and the
+The token chart + subagent leaderboard panel (task 6.2) sits between the total row and the
 footer, in whatever rows the hosts table leaves free (hosts have priority; see _panel_lines).
+The chart is a two-row sparkline in two content rows and a taller bar chart from three.
 The limits strip (task 7.4, view half) sits between the title and the HOSTS rule: one block
 of three rows (header, 5h, 7d) per account, fed by hub.HubState.limits.
 """
@@ -138,7 +139,9 @@ LIMIT_LABELS = (("5h", "five_hour"), ("7d", "seven_day"))
 
 # Sparkline / leaderboard panel geometry (task 6.2).
 PANEL_MIN_ROWS = 2  # header rule + one content row; below this the panel is not drawn
-SPARK_ROWS = 2  # glyph row + date-label row
+SPARK_ROWS = 2  # glyph row + date-label row (the short form of the chart)
+CHART_MIN_ROWS = SPARK_ROWS + 1  # from this many content rows the chart is drawn tall
+SPARK_TITLE = "OUTPUT TOKENS / DAY (7d)"
 SIDE_BY_SIDE_MIN_WIDTH = 72  # narrower than this: leaderboard only, full width
 SPARK_COL_MIN = 30  # inner width of the sparkline column
 W_RANK, W_INV, W_OUT = 2, 6, 6  # rank, invocations and output-token cell widths
@@ -510,6 +513,47 @@ def _spark_rows(by_day, lw: int, g: _Glyphs) -> List[List[Span]]:
     return [row1, [(" ", PLAIN), (label, DIM)]]
 
 
+def _bar_levels(value: int, top: int, bar_rows: int, per_row: int) -> int:
+    """Height of one day's bar in sub-cell levels, out of `bar_rows * per_row`.
+
+    Integer maths only. A zero day is exactly one level (the baseline mark) and any non-zero
+    day at least two, so "tiny" and "nothing" never look the same. The peak fills every row.
+    With one bar row this is the same scale _spark_glyphs uses.
+    """
+    if value <= 0 or top <= 0:
+        return 1
+    return 2 + (value * (bar_rows * per_row - 2)) // top
+
+
+def _chart(by_day, n: int, lw: int, g: _Glyphs) -> Tuple[str, List[List[Span]]]:
+    """The tall chart: (header-rule title, exactly the rows needed to fill `n` content rows).
+
+    One column per day, three cells apart, so each bar sits over the first digit of its
+    day-of-month label. The peak is always stated in words: in the header rule when the
+    column is wide enough for it, otherwise on its own row above the bars. It is never cut.
+    """
+    if not by_day:
+        return SPARK_TITLE, [[(" ", PLAIN), ("no data", DIM)]]
+    values = [d.output for d in by_day]
+    top = max(values)
+    peak = "max %s" % fmt_tokens(top)
+    title = "%s   %s" % (SPARK_TITLE, peak)
+    rows = []  # type: List[List[Span]]
+    # The rule is lw + 2 wide and spends 4 cells around its label (corner, two spaces,
+    # junction).
+    if len(title) + 4 > lw + 2:
+        title = SPARK_TITLE
+        rows.append([(" ", PLAIN), (peak, PLAIN)])
+    bar_rows = n - len(rows) - 1  # -1: the date row at the bottom
+    per_row = len(g.spark)
+    heights = [_bar_levels(v, top, bar_rows, per_row) for v in values]
+    for floor in range((bar_rows - 1) * per_row, -1, -per_row):  # top row first
+        cells = [g.spark[min(h - floor, per_row) - 1] if h > floor else " " for h in heights]
+        rows.append([(" ", PLAIN), ("  ".join(cells), PLAIN)])
+    rows.append([(" ", PLAIN), (" ".join(d.day[8:] for d in by_day), DIM)])  # DD of YYYY-MM-DD
+    return title, rows
+
+
 def _board_rows(board, n: int, rw: int, g: _Glyphs) -> List[List[Span]]:
     """At most `n` leaderboard rows in a column `rw` wide: rank, type, [bar], invocations,
     [output tokens]. The bar is proportional to the top row; the dim output column and then
@@ -550,9 +594,11 @@ def _panel_lines(state: hub.HubState, width: int, inner: int, g: _Glyphs, rows: 
 
     Priority, set by the caller: the hosts table first, the panel gets what is left. Then:
       - fewer than PANEL_MIN_ROWS rows: no panel;
-      - wide enough and at least SPARK_ROWS content rows: sparkline left, leaderboard right,
-        the leaderboard truncated to the rows available (split_x is the divider column, so
-        the caller can draw the matching T junction in the rule below);
+      - wide enough and at least SPARK_ROWS content rows: token chart left, leaderboard
+        right, the leaderboard truncated to the rows available (split_x is the divider
+        column, so the caller can draw the matching T junction in the rule below). The
+        leaderboard sets the panel height; from CHART_MIN_ROWS the chart fills it, below
+        that it is the two-row sparkline;
       - otherwise (narrow terminal, or a single content row): the sparkline is dropped and
         the leaderboard takes the full width, still truncated to fit.
     """
@@ -564,9 +610,12 @@ def _panel_lines(state: hub.HubState, width: int, inner: int, g: _Glyphs, rows: 
         lw = max(SPARK_COL_MIN, (inner - 1) * 2 // 5)
         rw = inner - lw - 1
         n = min(content, max(SPARK_ROWS, len(board)))
-        left = _spark_rows(state.by_day, lw, g)
+        if n >= CHART_MIN_ROWS:
+            title, left = _chart(state.by_day, n, lw, g)
+        else:
+            title, left = SPARK_TITLE, _spark_rows(state.by_day, lw, g)
         right = _board_rows(board, n, rw - 1, g)  # -1: keep a margin before the border
-        head = (_rule(g, g.lt, g.td, lw + 2, "OUTPUT TOKENS / DAY (7d)")
+        head = (_rule(g, g.lt, g.td, lw + 2, title)
                 + _rule(g, g.h, g.rt, rw + 1, "SUBAGENTS (7d, invocations)"))
         body = []
         for i in range(n):

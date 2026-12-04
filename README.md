@@ -31,14 +31,17 @@ Synthetic example (80x24, invented host names and numbers):
 │ gamma unknown (never reported)                                               │
 │ total       2       1       1     412k     3.1M                              │
 ├ OUTPUT TOKENS / DAY (7d) ────┬─ SUBAGENTS (7d, invocations) ─────────────────┤
-│ ▅ ▅ ▆ █ ▇ ▄ ▃  max 700k      │  1 main             ███████████     38   900k │
-│ 10-15 ............ 10-21     │  2 core-researcher  ███             12   210k │
-│                              │  3 grid-backend-dev ██               7   150k │
+│ max 700k                     │  1 main             ███████████     38   900k │
+│       ▃  █  ▅                │  2 core-researcher  ███             12   210k │
+│ █  █  █  █  █                │  3 grid-backend-dev ██               7   150k │
+│ █  █  █  █  █  █  ▄          │  4 grid-qa-engineer █                4    90k │
+│ 15 16 17 18 19 20 21         │  5 Explore          █                3    40k │
 ├──────────────────────────────┴───────────────────────────────────────────────┤
 │ q quit   r refresh                                        1 of 3 hosts fresh │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- The token chart fills the height of the subagent list beside it: one column per day, labelled with the day of the month. `max <value>` is the largest day; it follows the title when the column is wide enough. With only two rows to spare it is a single row of bars with the first and last date, and below 72 columns it is left out.
 - The hosts table spaces its columns by terminal width: the compact layout above below 100 columns, wider gaps and cells from 100, and wider again from 140.
 - `beta` is stale (its file is older than 2 x its interval) and is left out of the totals, the leaderboard and the sparkline. Its limits are still used: any host's capture can supply a limits bar, whether the host is fresh or stale (see [Which limits figure is shown](#which-limits-figure-is-shown)).
 - `gamma` is listed in `view.expected_hosts` but has never reported.
