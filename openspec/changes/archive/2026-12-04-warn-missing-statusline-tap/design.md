@@ -150,7 +150,7 @@ Decided: accepted by the maintainer on 2026-12-04. Added from a release-gate fin
 
 Decided: fix the code, not the spec wording (maintainer, 2026-12-04). The strict recogniser also accepted text stuck to the wrapper (`x;<wrapper>`, `<wrapper>>log`) and a commented-out wrapper, and a restore then replaced the whole command.
 
-Implementation, added while fixing (QA and security both passed it after one fix round; not separately accepted by the maintainer):
+Implementation, added while fixing (QA and security both passed it after one fix round; signed off by the maintainer on 2026-12-04, with `TODO.md` follow-ups 53, 55 and 56 left for later):
 - The strict recogniser requires one shell command: nothing but words and blanks outside quotes (`tapwatch.is_one_command`, the same cutting pattern as R12). White space around the whole command is ignored. This replaces "wrapper at the head" in R3 and R9.
 - Everything else with a tap in it takes the inline path (R9): no re-wrap, no rewrite, the fixed uninstall text. A wrapper with a command appended by hand moves there from the "NOT restored" refusal, so uninstall now exits 0 and can stop the watch.
 - A wrapper that is one command but has a tail grid-fleet does not write is still refused.
