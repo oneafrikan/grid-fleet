@@ -28,7 +28,7 @@ Status at `fa171a2` on `main`. The repo is public. Change `fleet-tracer-bullet` 
 - [ ] 8.1 PARKED (maintainer, 2026-11-05): timers across sleep and reboot; the maintainer will run it when they next travel with a laptop and report back. Left unticked in the archived `tasks.md`.
 - [ ] 2.2 DROPPED (maintainer, 2026-11-05): a real `waiting` row is not worth doing, current evidence is enough. Not verified; left unticked in the archived `tasks.md`.
 - [ ] Gates pending: QA of the push retry (in progress)
-- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests, Linux only; not run on 3.9). Open: 6.1 security review, 6.2 HUMAN real-machine check (runbook below), then archive.
+- [ ] Change `warn-missing-statusline-tap`: groups 1-5 built (author's own tests). 871 tests OK (1 skipped) on macOS system Python 3.9.6 at `76960e4`; the later test-isolation commits have not been run on 3.9. 6.1 security review done (round 2: PASS, no Critical/High/Medium). Open: 6.2 HUMAN real-machine check (runbook below), then archive.
 
 ## How to run it
 
