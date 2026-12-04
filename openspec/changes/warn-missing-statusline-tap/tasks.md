@@ -21,10 +21,10 @@ Files: `grid_fleet/tapwatch.py` (new), `grid_fleet/snapshot.py`, `tests/test_tap
 
 Files: `grid_fleet/install.py`, `tests/test_install_statusline.py`. Acceptance: every scenario in `specs/install-timers/spec.md` has a passing test. Needs group 2.
 
-- [ ] 3.1 `install --statusline` adds the settings file after a successful write and on the "already wrapped" path, which includes an inline tap (`design.md` R9); verify with install, declined, already-wrapped (with and without a terminal), inline-tap, tap-in-script and change-needed-without-a-terminal tests
-- [ ] 3.2 Both uninstall forms forget the current settings file, including "stop watching" when nothing is restored (listed in the plan, TTY and `y` required); verify with the restore, lost-tap, inferred-only, declined, non-TTY, refused and never-installed tests
-- [ ] 3.3 Verify the existing install tests, including "Uninstall keeps the config keys", pass without weakening
-- [ ] 3.4 A record that cannot be written gives the fixed error and a non-zero exit, keeping any settings change (`design.md` R11); verify the install, already-wrapped without a terminal, restore and stop-watching tests
+- [x] 3.1 `install --statusline` adds the settings file after a successful write and on the "already wrapped" path, which includes an inline tap (`design.md` R9); verify with install, declined, already-wrapped (with and without a terminal), inline-tap, tap-in-script and change-needed-without-a-terminal tests
+- [x] 3.2 Both uninstall forms forget the current settings file, including "stop watching" when nothing is restored (listed in the plan, TTY and `y` required); verify with the restore, lost-tap, inferred-only, declined, non-TTY, refused and never-installed tests
+- [x] 3.3 Verify the existing install tests, including "Uninstall keeps the config keys", pass without weakening
+- [x] 3.4 A record that cannot be written gives the fixed error and a non-zero exit, keeping any settings change (`design.md` R11); verify the install, already-wrapped without a terminal, restore and stop-watching tests
 
 ## 4. View line
 
