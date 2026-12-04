@@ -51,7 +51,7 @@ Detection MUST NOT write, create, rename or back up any settings file. It SHALL 
 - **THEN** none of those strings appears in the snapshot, the summary line or stderr
 
 ### Requirement: Earlier installs are recognised
-`collect` SHALL add the settings file of its own Claude directory to the tap record when it finds the tap present there. When no tap record file exists at all and the grid-fleet config holds a non-empty string in `statusline_original`, `collect` SHALL treat that settings file as previously installed and record it. Once a record file exists, including an empty or unusable one, `collect` MUST NOT infer an install from the config. A captured limits file alone MUST NOT be treated as evidence of an install. Failure to write the record SHALL NOT fail the run.
+`collect` SHALL add the settings file of its own Claude directory to the tap record when it finds the tap present there. When no tap record file exists at all and the grid-fleet config holds a non-empty string in `statusline_original`, `collect` SHALL treat that settings file as previously installed and record it. Once a record file exists, including an empty or unusable one, `collect` MUST NOT infer an install from the config. This holds also when `install` or an uninstall created the record before the first collect, so Claude directories not yet recorded are then not inferred (accepted limitation). A captured limits file alone MUST NOT be treated as evidence of an install. Failure to write the record SHALL NOT fail the run.
 
 #### Scenario: Intact tap adopted
 - **WHEN** a tap installed before this change is still in the settings file and collect runs, and the tap is later replaced
@@ -64,6 +64,10 @@ Detection MUST NOT write, create, rename or back up any settings file. It SHALL 
 #### Scenario: Forgotten stays forgotten
 - **WHEN** the record file exists and is empty while `statusline_original` is still a non-empty string
 - **THEN** collect adds no tap warning
+
+#### Scenario: Install before the first collect
+- **WHEN** no record file exists, `statusline_original` is a non-empty string, `install --statusline` records one Claude directory and collect then runs for another directory with no tap
+- **THEN** collect does not record the other directory
 
 #### Scenario: Leftover capture
 - **WHEN** a limits file exists, no record file exists and `statusline_original` is null or absent

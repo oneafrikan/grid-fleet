@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: statusLine tap record
-grid-fleet SHALL keep a local record, mode 0600 in the state directory, of the settings files the tap is installed into. `install --statusline` SHALL add the settings file of the current Claude directory after a confirmed and successful change. It SHALL also add it when it finds that statusLine already wrapped (the tap wrapper is the command itself): there is then no settings change to make, only grid-fleet's own record is written, and neither a prompt nor an interactive terminal is needed. A confirmed `--uninstall` or `--statusline --uninstall` SHALL remove the current Claude directory's settings file from the record, including when there is nothing to restore because the tap is no longer in `statusLine.command`. In that case the uninstall plan SHALL say that grid-fleet will stop watching the file, and the removal SHALL need the same interactive terminal and confirmation as any other uninstall step. This also applies to an earlier install that is recognised only from the config and not yet recorded. The record SHALL be left as it is when the user declines, when a step that needs confirmation (an install that changes statusLine, or any uninstall) has no interactive terminal, or when the restore is refused. A confirmed uninstall that restores the statusLine or stops watching a file SHALL leave a record file in place, creating it if there was none, empty when nothing else is recorded. Changing the record SHALL NOT by itself modify the config or any settings file.
+grid-fleet SHALL keep a local record, mode 0600 in the state directory, of the settings files the tap is installed into. `install --statusline` SHALL add the settings file of the current Claude directory after a confirmed and successful change. It SHALL also add it when it finds that statusLine already wrapped: the tap wrapper is the command itself, or the command carries a tap invocation inline that the presence check of `limits-capture` can see. There is then no settings change to make (an inline tap MUST NOT be wrapped a second time), only grid-fleet's own record is written, and neither a prompt nor an interactive terminal is needed. A confirmed `--uninstall` or `--statusline --uninstall` SHALL remove the current Claude directory's settings file from the record, including when there is nothing to restore because the tap is no longer in `statusLine.command`. In that case the uninstall plan SHALL say that grid-fleet will stop watching the file, and the removal SHALL need the same interactive terminal and confirmation as any other uninstall step. This also applies to an earlier install that is recognised only from the config and not yet recorded. The record SHALL be left as it is when the user declines, when a step that needs confirmation (an install that changes statusLine, or any uninstall) has no interactive terminal, or when the restore is refused. A confirmed uninstall that restores the statusLine or stops watching a file SHALL leave a record file in place, creating it if there was none, empty when nothing else is recorded. Changing the record SHALL NOT by itself modify the config or any settings file. Counting an inline tap as already wrapped applies to that no-change decision of `install --statusline` only: restoring and uninstalling SHALL go on rewriting a command only when the tap wrapper is the command itself. A tap invocation inside a script that statusLine runs cannot be seen and is not counted.
 
 #### Scenario: Install records
 - **WHEN** `install --statusline` is confirmed
@@ -14,6 +14,18 @@ grid-fleet SHALL keep a local record, mode 0600 in the state directory, of the s
 #### Scenario: Already wrapped without a terminal
 - **WHEN** `install --statusline` runs with no interactive terminal, statusLine is already wrapped and the settings file is not recorded
 - **THEN** it exits 0 without prompting, the record lists that settings file, the settings file and the config are byte-identical and no backup is made
+
+#### Scenario: Inline tap is not wrapped again
+- **WHEN** `install --statusline` runs where the statusLine command carries the tap invocation inline, for example inside a quoted argument of another tool
+- **THEN** it exits 0 without prompting, the record lists that settings file, the settings file and the config are byte-identical and no backup is made
+
+#### Scenario: Inline tap is never restored over
+- **WHEN** `install --statusline --uninstall` is confirmed for a recorded file whose command carries the tap only inline
+- **THEN** the settings file and the config are byte-identical and the record no longer lists the file
+
+#### Scenario: Tap inside a script is not seen
+- **WHEN** statusLine runs a script that calls the tap and `install --statusline` runs
+- **THEN** it treats statusLine as not wrapped and changes nothing without the usual confirmation
 
 #### Scenario: Change needed without a terminal
 - **WHEN** `install --statusline` runs with no interactive terminal and statusLine is not wrapped
@@ -34,3 +46,23 @@ grid-fleet SHALL keep a local record, mode 0600 in the state directory, of the s
 #### Scenario: Never installed
 - **WHEN** `install --statusline --uninstall` runs where nothing is recorded or recognised and the statusLine is not wrapped
 - **THEN** it reports nothing to remove and writes nothing
+
+### Requirement: Record write failure is reported
+When `install --statusline`, `--uninstall` or `--statusline --uninstall` needs to write the tap record and cannot, it SHALL print a fixed error that carries no error text and no path beyond what install already prints, exit non-zero, and leave in place any settings change it has already made. This includes the already-wrapped case with no interactive terminal. A record that already holds what is needed requires no write and is not a failure.
+
+#### Scenario: Unwritable after an install
+- **WHEN** a confirmed `install --statusline` has changed the settings file and the record cannot be written
+- **THEN** it exits non-zero with the fixed error and the settings file keeps the tap
+
+#### Scenario: Unwritable when already wrapped without a terminal
+- **WHEN** `install --statusline` runs with no interactive terminal, statusLine is already wrapped and the record cannot be written
+- **THEN** it exits non-zero with the fixed error and the settings file and config are byte-identical
+
+#### Scenario: Unwritable after a restore
+- **WHEN** a confirmed uninstall has restored the statusLine and the record cannot be written
+- **THEN** it exits non-zero with the fixed error and the statusLine stays restored
+
+#### Scenario: Unwritable when stopping a watch
+- **WHEN** a confirmed uninstall has nothing to restore and cannot remove the file from the record
+- **THEN** it exits non-zero with the fixed error and the settings file and config are byte-identical
+

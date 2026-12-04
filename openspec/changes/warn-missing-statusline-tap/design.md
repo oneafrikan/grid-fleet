@@ -58,7 +58,7 @@ Limitations (accepted, to stay documented):
 
 Decided: split `statusLine.command` into shell words and look for a word with basename `grid-fleet` followed by `tap` and `--`; repeat inside any word that itself contains whitespace, to a small fixed depth. A command that cannot be split counts as missing.
 
-- This is looser than the install/restore recogniser, which only accepts the wrapper at the head. The writing paths keep the strict one; do not loosen them.
+- This is looser than the install/restore recogniser, which only accepts the wrapper at the head. The writing paths keep the strict one; do not loosen them. Amended by R9 for one no-op decision in `install --statusline`.
 - Covers wrappers that carry the tap inline.
 - Does not cover indirect chaining: a wrapper script, file or variable that holds the old command. Those warn although limits still flow (false positive, accepted).
 - Way out for a false positive: `grid-fleet install --statusline --uninstall`, confirm "stop watching". That host is then unwatched until the tap is visible in `settings.json` again.
@@ -102,11 +102,29 @@ Alternatives: a line in the limits strip naming hosts (needs width handling and 
 Decided: `install --statusline` that finds statusLine already wrapped records the settings file even with no interactive terminal, without a prompt. It writes only grid-fleet's own record.
 - This path already returns before the terminal check, exits 0 and changes nothing (`_statusline_install` in `grid_fleet/install.py`).
 - "Left as is when there is no terminal" applies only to steps that need confirmation: an install that changes statusLine, and any uninstall.
-- "Already wrapped" keeps the strict recogniser (wrapper at the head of the command), per R3.
+- "Already wrapped" keeps the strict recogniser (wrapper at the head of the command), per R3. Amended by R9: an inline tap call counts too.
 
 ### R8. A tap whose script no longer exists does not warn
 
 Decided: not in this change. Presence is judged from the command text only (R3).
+
+### R9. An inline tap counts as already wrapped
+
+Decided: `install --statusline` treats a statusLine that already carries an inline tap call (one the R3 presence check can see) as already wrapped: no re-wrap, it only records.
+- Without this, re-running install on a chained command that collect reports healthy would wrap it again and run the tap twice.
+- Amends the R3 and R7 wording about the strict recogniser for this one no-op decision only.
+- Restore and uninstall keep the strict recogniser. Nothing that rewrites or restores a command is loosened.
+- A tap hidden inside a wrapper script cannot be seen: install offers to wrap it, which would run the tap twice. README says not to re-run `install --statusline` there.
+
+### R10. Install before the first collect ends inference
+
+Decided: accepted, documented as a limitation. With several Claude directories, an install or uninstall run before the first post-upgrade collect creates the record, which blocks inference (R2) for the other directories.
+
+### R11. A record that cannot be written fails install
+
+Decided: if `install` (including uninstall) cannot write the record, it prints a fixed error without paths beyond what install already prints, exits non-zero and leaves any statusLine change already made in place.
+- Applies on the no-terminal already-wrapped path too.
+- Differs from `collect`, where a record write failure never fails the run.
 
 ## Risks / Trade-offs
 
