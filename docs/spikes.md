@@ -580,3 +580,13 @@ Verdict:
 - 2.1.319 unchanged (not added): a similar run on one of its hosts failed to authenticate (reported
   by the requester of this check), so it produced no usable data.
 
+## Highest limit figure and taller token chart, real-machine checks (2026-12-04)
+
+- Reset times (1.3, run by Claude at the maintainer's request): `seven_day.resets_at` identical on 2
+  hosts of 1 account. `five_hour` unverified: neither host held one.
+- Stale figure (5.2, run by Claude at the maintainer's request, throwaway home and state directory):
+  tap fed 13% then 6% for 1 reset time keeps 13%. With a second synthetic host holding a newer 6%,
+  `view` shows 13% aged 10 min, the high figure's own age. Nothing reached the real inbox.
+- Strip against `/usage` (5.3, maintainer): both 15%.
+- Token chart in a real terminal (1.4, maintainer): looks right.
+

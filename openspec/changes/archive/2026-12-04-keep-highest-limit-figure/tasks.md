@@ -6,7 +6,7 @@ Files: this change folder only. Acceptance: open questions answered. Verify: `op
 
 - [x] 1.1 HUMAN: answer the 10 open questions in `design.md`; record each answer under its R entry as `Decided:` (answered 2026-12-04, all recommendations accepted, and recorded)
 - [x] 1.2 Update specs and these tasks for any answer that differs from the recommendation; verify with the validate command
-- [ ] 1.3 HUMAN: spike on reset times. On two hosts of one account, compare `resets_at` in `limits.json` for each window both hold for the same period. Pass: values identical. Fail: any difference, then reopen R10. A window that cannot be observed on two hosts is recorded as unverified
+- [x] 1.3 HUMAN: spike on reset times. On two hosts of one account, compare `resets_at` in `limits.json` for each window both hold for the same period. Pass: values identical. Fail: any difference, then reopen R10. A window that cannot be observed on two hosts is recorded as unverified (2026-12-04, run by Claude at the maintainer's request: weekly values identical on two hosts; five_hour unverified)
   - Checked without a second host (2026-12-04): see "Task 1.3" under R10 in `design.md`. The comparison itself is not done
 
 ## 2. Tap merge rule and collect reader
@@ -39,5 +39,5 @@ Files: `README.md`, `CLAUDE.md`. Acceptance: docs match the built behaviour. Nee
 Files: none (reports only). Acceptance: both gates pass. Needs groups 2-4. Verify: the command above plus the checks below.
 
 - [x] 5.1 Independent QA (`grid-qa-engineer`) against both spec deltas, including old-spoke/new-hub and new-spoke/old-hub snapshots; pass: PASS verdict with no Critical or High finding
-- [ ] 5.2 HUMAN: on a real machine, with a throwaway state directory so no synthetic figure reaches the real hub, feed the tap a high then a lower figure for one reset time, collect, push to `local`, add a second synthetic host snapshot with a lower newer figure to that inbox and open `view`; pass: the high figure and its own age are shown
-- [ ] 5.3 HUMAN: after updating the real hub and spokes, compare the strip with `/usage` once while at least one session is idle; pass: the strip is not below `/usage` beyond what the capture age explains
+- [x] 5.2 HUMAN: on a real machine, with a throwaway state directory so no synthetic figure reaches the real hub, feed the tap a high then a lower figure for one reset time, collect, push to `local`, add a second synthetic host snapshot with a lower newer figure to that inbox and open `view`; pass: the high figure and its own age are shown (2026-12-04, run by Claude at the maintainer's request: passed; see `docs/spikes.md`)
+- [x] 5.3 HUMAN: after updating the real hub and spokes, compare the strip with `/usage` once while at least one session is idle; pass: the strip is not below `/usage` beyond what the capture age explains (2026-12-04, maintainer: strip and `/usage` both 15%)
