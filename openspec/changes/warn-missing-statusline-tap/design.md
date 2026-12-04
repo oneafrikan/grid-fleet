@@ -24,11 +24,11 @@ See `proposal.md` for motivation. Current state relevant to the approach:
 
 ## Decisions
 
-Every item below is a recommendation awaiting human review. The specs are written to these recommendations. Nothing is marked as decided yet; the repo convention (`Decided:`) is applied once the open questions are answered.
+The maintainer reviewed this change on 2026-12-04 and accepted every recommendation (R1-R6, open question 6) and settled R7. The specs are written to these decisions.
 
 ### R1. "Previously installed" is an explicit record in the state directory
 
-Recommended: `<state_dir>/statusline-taps.json`, `{"schema": 1, "settings": ["<absolute settings.json path>"]}`, mode 0600, atomic write.
+Decided: the record is a local file in the state directory, not a config key: `<state_dir>/statusline-taps.json`, `{"schema": 1, "settings": ["<absolute settings.json path>"]}`, mode 0600, atomic write.
 
 - Stores paths because the timer environment may resolve a different Claude directory from the installing shell.
 - A list, so several Claude directories are each watched.
@@ -41,24 +41,26 @@ Alternatives:
 - Reusing `statusline_original`. Rejected for the reasons in Context.
 - Looking for settings backup files. Rejected: restore also makes backups, and detection should read `settings.json` only.
 
-Cost of the recommendation: deleting the state directory forgets the record. An intact tap is re-adopted at the next tick; a tap already lost is not.
+Cost of this decision: deleting the state directory forgets the record. An intact tap is re-adopted at the next tick; a tap already lost is not.
 
 ### R2. Earlier installs: adopt on sight, infer once from the saved original
 
-Recommended:
+Decided: earlier installs are adopted on sight, and taps lost before this change are inferred from a non-empty `statusline_original`.
 - Tap present in the current Claude directory: record it.
 - No record file at all and `statusline_original` is a non-empty string: record the current settings file, so an already-lost tap warns on the first tick after upgrade.
 - Never infer from `limits.json`: it also remains after an intentional uninstall.
 
-Not covered: a tap installed where there was no statusLine and lost before the upgrade. Re-running `install --statusline` fixes the host and records it.
+Limitations (accepted, to stay documented):
+- Not detected: a host with no saved original, such as a tap installed where there was no statusLine and lost before the upgrade. Re-running `install --statusline` fixes the host and records it.
+- Possible false positive: the inference can watch a file that has no tap when there are several Claude directories or only a non-default one (see Risks).
 
 ### R3. What counts as present
 
-Recommended: split `statusLine.command` into shell words and look for a word with basename `grid-fleet` followed by `tap` and `--`; repeat inside any word that itself contains whitespace, to a small fixed depth. A command that cannot be split counts as missing.
+Decided: split `statusLine.command` into shell words and look for a word with basename `grid-fleet` followed by `tap` and `--`; repeat inside any word that itself contains whitespace, to a small fixed depth. A command that cannot be split counts as missing.
 
 - This is looser than the install/restore recogniser, which only accepts the wrapper at the head. The writing paths keep the strict one; do not loosen them.
 - Covers wrappers that carry the tap inline.
-- Does not cover indirect chaining: a wrapper script, file or variable that holds the old command. Those warn although limits still flow (false positive).
+- Does not cover indirect chaining: a wrapper script, file or variable that holds the old command. Those warn although limits still flow (false positive, accepted).
 - Way out for a false positive: `grid-fleet install --statusline --uninstall`, confirm "stop watching". That host is then unwatched until the tap is visible in `settings.json` again.
 
 Alternatives:
@@ -67,6 +69,7 @@ Alternatives:
 
 ### R4. Detection only reads
 
+Decided:
 - Reads the recorded file only if it is a regular file; catches decode, parse and recursion errors.
 - Takes `statusLine.command` from the parsed object and drops the rest. `settings.json` can hold secrets.
 - Never writes `settings.json`. Repair stays a human running `install --statusline`, with its existing diff and confirmation.
@@ -74,7 +77,7 @@ Alternatives:
 
 ### R5. Surfacing: fixed warning string, no schema change
 
-Recommended:
+Decided: fixed warning strings in the snapshot `warnings`; the snapshot schema is unchanged.
 - `collect` appends the literal `statusLine tap missing` (or `statusLine tap check failed`) to `warnings`.
 - The hub reader turns an exact match of the first into a boolean on the host state. Schema stays 1.
 - Old hubs ignore it; new hubs show nothing for old spokes.
@@ -86,13 +89,24 @@ No count, path, directory label or command text in either warning.
 
 ### R6. View placement: a line under the host row
 
-Recommended: `  statusLine tap missing` under the affected fresh host, warning colour.
+Decided: a line `  statusLine tap missing` under the affected host's row, fresh hosts only, warning colour.
 
 - The fault is per host. The limits strip is per account and can look healthy because another host feeds it.
 - Costs one row per affected host.
 - Stale hosts show nothing, matching the rule that stale rows carry no metrics.
 
 Alternatives: a line in the limits strip naming hosts (needs width handling and strip rows), or a footer count (does not say which host).
+
+### R7. An already-wrapped statusLine is recorded without a terminal
+
+Decided: `install --statusline` that finds statusLine already wrapped records the settings file even with no interactive terminal, without a prompt. It writes only grid-fleet's own record.
+- This path already returns before the terminal check, exits 0 and changes nothing (`_statusline_install` in `grid_fleet/install.py`).
+- "Left as is when there is no terminal" applies only to steps that need confirmation: an install that changes statusLine, and any uninstall.
+- "Already wrapped" keeps the strict recogniser (wrapper at the head of the command), per R3.
+
+### R8. A tap whose script no longer exists does not warn
+
+Decided: not in this change. Presence is judged from the command text only (R3).
 
 ## Risks / Trade-offs
 
@@ -114,11 +128,11 @@ Alternatives: a line in the limits strip naming hosts (needs width handling and 
 
 ## Open Questions
 
-These are for the human, before implementation. An answer other than the recommendation changes the specs and tasks.
+None. Answered by the maintainer on 2026-12-04:
 
-1. Record location (R1): state-directory file (recommended) or config key?
-2. Already-lost taps (R2): infer from `statusline_original` (recommended), or no inference and rely on re-running `install --statusline`?
-3. Indirect wrappers (R3): accept the false positive with "stop watching" (recommended), or also suppress when captures keep arriving?
-4. Placement (R6): line under the host row, fresh hosts only (recommended), or limits strip or footer?
-5. Snapshot (R5): exact warning string (recommended) or a new snapshot field?
-6. Should a visible tap whose script no longer exists also warn? Recommended: not in this change.
+1. Record location: state-directory file (R1).
+2. Already-lost taps: infer from `statusline_original` (R2).
+3. Indirect wrappers: accept the false positive, with "stop watching" (R3).
+4. Placement: line under the host row, fresh hosts only (R6).
+5. Snapshot: fixed warning strings, no new field (R5).
+6. Deleted tap script: no warning in this change (R8).

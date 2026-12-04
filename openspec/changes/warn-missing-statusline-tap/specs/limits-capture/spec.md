@@ -19,6 +19,10 @@
 - **WHEN** another tool's `statusLine.command` carries the whole tap invocation inside a quoted argument
 - **THEN** `warnings` contains neither tap warning
 
+#### Scenario: Indirect chaining
+- **WHEN** a recorded file's `statusLine.command` runs a wrapper script that calls the tap, and the command string itself has no `grid-fleet tap --` invocation
+- **THEN** `warnings` contains `statusLine tap missing`, because the script is not followed
+
 #### Scenario: Never installed
 - **WHEN** nothing is recorded, there is no evidence of an earlier install and the settings file has some other statusLine or none
 - **THEN** `warnings` contains neither tap warning
