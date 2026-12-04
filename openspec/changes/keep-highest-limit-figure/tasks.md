@@ -13,10 +13,10 @@ Files: this change folder only. Acceptance: open questions answered. Verify: `op
 
 Files: `grid_fleet/limits.py`, `tests/test_limits.py`. Acceptance: every scenario in `specs/limits-capture/spec.md` has a passing test. Needs group 1.
 
-- [ ] 2.1 Write failing tests first: lower, equal and higher figure; each window separately; new reset time; expired payload window against an unexpired stored one; older file without window times; stored time later than now; carried window keeps its time; file-level `captured_at` is the newest window time
-- [ ] 2.2 Apply the merge rule and write per-window `captured_at`; verify the tests pass and update exact-content assertions that gain the new key, without weakening them
-- [ ] 2.3 Keep a valid per-window `captured_at` in the reader and drop an invalid one without dropping the window; verify with pass-through, older-file and hostile-value tests through `collect`
-- [ ] 2.4 Verify the tap's import-set test passes unchanged and re-run the latency scenario (50 invocations); pass: p95 added under 50 ms
+- [x] 2.1 Write failing tests first: lower, equal and higher figure; each window separately; new reset time; expired payload window against an unexpired stored one; older file without window times; stored time later than now; carried window keeps its time; file-level `captured_at` is the newest window time
+- [x] 2.2 Apply the merge rule and write per-window `captured_at`; verify the tests pass and update exact-content assertions that gain the new key, without weakening them
+- [x] 2.3 Keep a valid per-window `captured_at` in the reader and drop an invalid one without dropping the window; verify with pass-through, older-file and hostile-value tests through `collect`
+- [x] 2.4 Verify the tap's import-set test passes unchanged and re-run the latency scenario (50 invocations); pass: p95 added under 50 ms (2026-12-04, Linux, Python 3.12.3, idle: added p95 14.0-16.3 ms over two runs, 14.1-16.2 ms before the change; not run on the macOS reference machine or 3.9, and not under load)
 
 ## 3. Hub selection
 

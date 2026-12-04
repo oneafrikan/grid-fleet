@@ -1403,6 +1403,32 @@ class TestLimitsSection(CollectBase):
                                   "five_hour": {"used_pct": 42.0, "resets_at": NOW + 3600},
                                   "seven_day": {"used_pct": 18.0, "resets_at": NOW + 86400}})
 
+    def test_window_capture_times_reach_the_snapshot(self):
+        # Scenario: Passed through
+        body = {"schema": 1, "captured_at": NOW - 5,
+                "five_hour": {"used_pct": 42.0, "resets_at": NOW + 3600, "captured_at": NOW - 5},
+                "seven_day": {"used_pct": 18.0, "resets_at": NOW + 86400, "captured_at": NOW - 900}}
+        self.put(body)
+        snap = self.collect()
+        self.assertEqual(snap["schema"], 1)
+        self.assertEqual(snap["limits"], {k: v for k, v in body.items() if k != "schema"})
+
+    def test_older_limits_file_has_no_window_times_in_the_snapshot(self):
+        # Scenario: Older limits file
+        self.put(self.GOOD)
+        limits = self.collect()["limits"]
+        self.assertEqual(limits["captured_at"], NOW - 120)
+        for name in ("five_hour", "seven_day"):
+            self.assertNotIn("captured_at", limits[name])
+
+    def test_hostile_window_time_is_dropped_without_dropping_the_window(self):
+        for bad in ("soon", False, [], 10 ** 400):
+            self.put({"schema": 1, "captured_at": NOW,
+                      "seven_day": {"used_pct": 2, "resets_at": NOW + 9, "captured_at": bad}})
+            self.assertEqual(self.collect()["limits"],
+                             {"captured_at": NOW, "seven_day": {"used_pct": 2, "resets_at": NOW + 9}},
+                             repr(bad))
+
     def test_no_file_is_null_not_zero(self):
         # Scenario: Non-Max plan / Fresh session -> limits: null
         self.assertIsNone(self.collect()["limits"])
