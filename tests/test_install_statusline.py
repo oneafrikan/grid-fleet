@@ -1517,9 +1517,24 @@ class TestOnlyTheWrapperItselfIsRewritten(TapRecordCase):
 
     def commented_out(self):
         """Commands in which the shell never reaches the tap (follow-up 49)."""
-        found = ["%s #%s tap --" % (PY, SCRIPT)]
+        found = ["%s #%s tap --" % (PY, SCRIPT), "%s \t#%s tap --" % (PY, SCRIPT),
+                 # an original with a newline: only the first line is behind the `#`
+                 "#" + install.tap_command(PY, SCRIPT, "synth line one\nsynth line two")]
         for wrapper in (self.BARE, self.FULL):
-            found += ["#" + wrapper, "  #" + wrapper]
+            found += ["#" + wrapper, "  #" + wrapper, "\n\t#" + wrapper, "x;#" + wrapper,
+                      "#" + wrapper + "\nsynth-hud"]
+        return found
+
+    def misread(self):
+        """Commands that start like the wrapper, in which the shell runs the tap although
+        the presence check sees none: text it cannot cut up, or a `#` it wrongly takes
+        for a comment."""
+        found = ["`#` %s tap --" % SCRIPT, "\r##&/usr/bin/python3 %s tap --" % SCRIPT]
+        for wrapper in (self.BARE, self.FULL):
+            found += [wrapper + " # don't remove\ncat <<EOF\nit's fine\nEOF",
+                      wrapper + " #'\n'",
+                      # the comment's mention of a tap must not make the call look hidden
+                      wrapper + " # it's grid-fleet tap --\ncat <<EOF\nit's\nEOF"]
         return found
 
     def test_the_strict_recogniser_rejects_them(self):
@@ -1584,6 +1599,40 @@ class TestOnlyTheWrapperItselfIsRewritten(TapRecordCase):
                                  install.tap_command(PY, SCRIPT, command))
                 self.assertEqual(self.uninstall(only_statusline=True)[0], 0)
                 self.assertEqual(_readb(self.settings), before)
+
+    def test_the_misread_forms_are_beyond_the_presence_check(self):
+        # Guards the two tests below: they must exercise the fallback, not command_has_tap.
+        for command in self.misread():
+            with self.subTest(command=command):
+                self.assertFalse(tapwatch.command_has_tap(command))
+                self.assertFalse(install.is_tap_command(command))
+
+    def test_install_does_not_wrap_a_misread_running_tap_again(self):
+        for command in self.misread():
+            with self.subTest(command=command):
+                before = self.set_command(command)
+                rc, out, _err = self.sl(tty=False)
+                self.assertEqual(rc, 0)
+                self.assertIn("already wrapped", out)
+                self.assertEqual(self.prompts, [])
+                self.assertEqual(_readb(self.settings), before)
+
+    def test_uninstall_says_a_misread_tap_is_still_running(self):
+        for command in self.misread():
+            for only_statusline in (True, False):
+                with self.subTest(command=command, only_statusline=only_statusline):
+                    out = self.assert_left_alone_by_uninstall(command, only_statusline)
+                    self.assertIn("  statusLine: %s\n" % install.UNINSTALL_INLINE_TAP, out)
+
+    def test_an_over_long_commented_out_wrapper_is_not_wrapped(self):
+        long_original = "echo " + "x" * tapwatch.MAX_COMMAND_CHARS
+        self.set_command("#" + install.tap_command(PY, SCRIPT, long_original))
+        rc, out, _err = self.uninstall(only_statusline=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("not wrapped", out)
+        rc, out, _err = self.sl(answer="n")
+        self.assertNotIn("already wrapped", out)
+        self.assertEqual(len(self.prompts), 1)
 
     def test_an_over_long_glued_tap_is_neither_wrapped_again_nor_restored_over(self):
         # The textual presence check does not split commands over its length bound; a

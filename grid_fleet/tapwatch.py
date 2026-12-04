@@ -20,6 +20,7 @@ API:
     collect_warnings(config) -> list     fixed warning strings for the snapshot
     command_has_tap(command) -> bool     is a `grid-fleet tap --` call written in it?
     is_one_command(command) -> bool      is it one shell command with nothing around it?
+    comment_hides_tap(command) -> bool   is a leading wrapper's call certainly commented out?
     probe(settings_path) -> PRESENT | MISSING | FAILED
     read_record(state_dir) -> Record
     is_watched(state_dir, path, saved_original) -> bool
@@ -69,6 +70,9 @@ _TOKEN = re.compile(
     re.DOTALL)
 # Inside double quotes a backslash escapes only these; before anything else it stays.
 _DOUBLE_ESCAPE = re.compile(r'\\([$`"\\\n])')
+
+# The call further along a commented-out line (see comment_hides_tap).
+_TAP_CALL = re.compile(r"[ \t]tap[ \t]+--")
 
 # Record states. ABSENT is the only one that allows inferring an earlier install.
 ABSENT, UNUSABLE, OK = "absent", "unusable", "ok"
@@ -179,6 +183,35 @@ def is_one_command(command: str) -> bool:
         in_word = match.lastgroup != "blank"
         pos = match.end()
     return True
+
+
+def comment_hides_tap(command: str) -> bool:
+    """For a command that starts like the wrapper: True only when it is certain that a
+    shell comment swallows its `tap --`.
+
+    Stricter about comments than _tokens, because install wraps what this calls hidden:
+    the blanks are the shell's (space, tab, newline; a carriage return is ordinary text),
+    and after a parenthesis or backquote nothing is judged. It reads no further than the
+    call, so neither text it could not cut up later on nor the length matters.
+    """
+    command = command.translate({ord("\r"): "_"})  # blank to _TOKEN, not to a shell
+    word_may_start = True  # would a `#` here open a comment?
+    pos = 0
+    while pos < len(command):
+        if word_may_start and command[pos] == "#":
+            return _TAP_CALL.search(command[pos:].partition("\n")[0]) is not None
+        match = _TOKEN.match(command, pos)
+        if match is None:
+            return False
+        kind, text = match.lastgroup, match.group()
+        pos = match.end()
+        if text.strip("'\"") == "tap":  # got to the call without meeting a comment
+            return False
+        if kind == "operator" and ("(" in text or "`" in text):
+            return False
+        if text != "\\\n":  # a line continuation changes nothing
+            word_may_start = kind == "blank" or (kind == "operator" and text[-1] in ";&|\n")
+    return False
 
 
 def _scan(command: str, depth: int) -> bool:

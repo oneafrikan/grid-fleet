@@ -630,9 +630,11 @@ def _has_other_tap(command: str) -> bool:
     it is neither wrapped again nor rewritten."""
     if tapwatch.command_has_tap(command):
         return True
-    # The presence check does not cut up over-long commands. One that starts like a
-    # wrapper is still counted, so that install never offers to wrap it a second time.
-    return len(command) > tapwatch.MAX_COMMAND_CHARS and _head_words(command) is not None
+    # The presence check also says no for commands it does not cut up (over-long, an
+    # apostrophe in a heredoc) and where it takes for a comment what a shell does not.
+    # One that starts like a wrapper stays counted unless a comment certainly hides the
+    # call: wrapping a running tap twice is worse than leaving a command alone.
+    return _head_words(command) is not None and not tapwatch.comment_hides_tap(command)
 
 
 # -- settings file I/O ---------------------------------------------------------------------
