@@ -841,8 +841,19 @@ class TestLookalikeWrappers(StatuslineCase):
         self.assertEqual(len(self.backups()), 1, "only the install backup")
         self.assertEqual(json.loads(_read(self.cfg_path))["statusline_original"], "echo STALE")
 
-    def test_our_wrapper_with_a_hand_appended_tail_is_refused(self):
-        self.assert_refused_untouched(self.wrap_then_edit(lambda c: c + " && echo done"))
+    def test_our_wrapper_with_a_hand_appended_command_is_left_alone(self):
+        # No longer one command, so it is handled like any tap inside another command.
+        edited = self.wrap_then_edit(lambda c: c + " && echo done")
+        rc, out, _ = self.uninstall(only_statusline=True)
+        self.assertEqual(rc, 0)
+        self.assertIn(install.UNINSTALL_INLINE_TAP, out)
+        self.assertNotIn("echo done", out)
+        self.assertEqual(_readb(self.settings), edited)
+        self.assertEqual(len(self.backups()), 1, "only the install backup")
+        self.assertEqual(json.loads(_read(self.cfg_path))["statusline_original"], "echo STALE")
+
+    def test_our_wrapper_with_a_hand_appended_argument_is_refused(self):
+        self.assert_refused_untouched(self.wrap_then_edit(lambda c: c + " extra"))
 
     def test_a_lookalike_tap_of_another_script_is_refused(self):
         self.assert_refused_untouched(
@@ -1476,6 +1487,161 @@ class TestRecordWriteFailure(TapRecordCase):
         self.sl()
         with self.unwritable():
             self.assertEqual(self.sl(tty=False)[0], 0)
+
+
+# ---------------------------------------------------------------------------
+# TODO follow-up 50 (and 49): only a command that IS the wrapper may be rewritten
+# ---------------------------------------------------------------------------
+
+
+class TestOnlyTheWrapperItselfIsRewritten(TapRecordCase):
+    """Anything stuck to the wrapper (before or after) would be thrown away by a restore,
+    and a commented-out wrapper is not a wrapper at all. Both must be left alone."""
+
+    BARE = install.tap_command(PY, SCRIPT, None)
+    FULL = install.tap_command(PY, SCRIPT, ORIGINAL)
+
+    def running(self):
+        """Commands in which the tap runs, but as only a part of the command."""
+        found = ["synth-hud\n%s tap --" % SCRIPT,
+                 # a line continuation is not something grid-fleet writes
+                 "%s \\\n%s tap --" % (PY, SCRIPT)]
+        for wrapper in (self.BARE, self.FULL):
+            found += [glue + wrapper for glue in ("x;", "synth-hud&&", "synth-hud|",
+                                                  "synth-hud&", "(")]
+            found += [wrapper + glue for glue in (";", ";synth-hud", "|synth-hud",
+                                                  ">/dev/null", "&&synth-hud",
+                                                  " && echo done", " # synth-note",
+                                                  "\nsynth-hud")]
+        return found
+
+    def commented_out(self):
+        """Commands in which the shell never reaches the tap (follow-up 49)."""
+        found = ["%s #%s tap --" % (PY, SCRIPT)]
+        for wrapper in (self.BARE, self.FULL):
+            found += ["#" + wrapper, "  #" + wrapper]
+        return found
+
+    def test_the_strict_recogniser_rejects_them(self):
+        for command in self.running() + self.commented_out():
+            with self.subTest(command=command):
+                self.assertFalse(install.is_tap_command(command))
+
+    def assert_left_alone_by_uninstall(self, command, only_statusline):
+        before = self.set_command(command)
+        self.write_config({"schema": 1, "statusline_original": ORIGINAL})
+        config, backups = self.config_bytes(), self.backups()
+        tapwatch.add(self.state, self.settings)
+        rc, out, err = self.uninstall(only_statusline)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(_readb(self.settings), before)
+        self.assertEqual(self.config_bytes(), config)
+        self.assertEqual(self.backups(), backups)
+        for piece in ("synth-hud", "synth-note", "synth-statusline", "echo done", PY, SCRIPT):
+            self.assertNotIn(piece, out + err)
+        return out
+
+    def test_uninstall_handles_a_glued_tap_like_an_inline_one(self):
+        for command in self.running():
+            for only_statusline in (True, False):
+                with self.subTest(command=command, only_statusline=only_statusline):
+                    out = self.assert_left_alone_by_uninstall(command, only_statusline)
+                    self.assertIn("  statusLine: %s\n" % install.UNINSTALL_INLINE_TAP, out)
+
+    def test_uninstall_leaves_a_commented_out_tap_alone(self):
+        for command in self.commented_out():
+            for only_statusline in (True, False):
+                with self.subTest(command=command, only_statusline=only_statusline):
+                    out = self.assert_left_alone_by_uninstall(command, only_statusline)
+                    self.assertIn("not wrapped", out)
+
+    def test_a_redirect_glued_to_the_original_is_not_restored_as_part_of_it(self):
+        # Splitting on white space alone reads `'<original>'>/dev/null` as one argument,
+        # so a restore would write an original with the redirect folded into its quoting.
+        command = install.tap_command(PY, SCRIPT, "synth hud") + ">/dev/null"
+        out = self.assert_left_alone_by_uninstall(command, True)
+        self.assertIn(install.UNINSTALL_INLINE_TAP, out)
+
+    def test_install_does_not_wrap_a_running_glued_tap_again(self):
+        for command in self.running():
+            with self.subTest(command=command):
+                before = self.set_command(command)
+                rc, out, _err = self.sl(tty=False)
+                self.assertEqual(rc, 0)
+                self.assertIn("already wrapped", out)
+                self.assertEqual(self.prompts, [])
+                self.assertEqual(_readb(self.settings), before)
+
+    def test_install_wraps_a_commented_out_tap_and_restore_gives_it_back(self):
+        for command in self.commented_out():
+            with self.subTest(command=command):
+                before = self.set_command(command)
+                rc, out, _err = self.sl()
+                self.assertEqual(rc, 0)
+                self.assertNotIn("already wrapped", out)
+                self.assertEqual(len(self.prompts), 1)
+                self.assertEqual(self.settings_json()["statusLine"]["command"],
+                                 install.tap_command(PY, SCRIPT, command))
+                self.assertEqual(self.uninstall(only_statusline=True)[0], 0)
+                self.assertEqual(_readb(self.settings), before)
+
+    def test_an_over_long_glued_tap_is_neither_wrapped_again_nor_restored_over(self):
+        # The textual presence check does not split commands over its length bound; a
+        # wrapper at the head of one must still count as wrapped.
+        long_original = "echo " + "x" * tapwatch.MAX_COMMAND_CHARS
+        command = install.tap_command(PY, SCRIPT, long_original) + "; true"
+        before = self.set_command(command)
+        rc, out, _err = self.sl(tty=False)
+        self.assertEqual(rc, 0)
+        self.assertIn("already wrapped", out)
+        self.assertEqual(_readb(self.settings), before)
+        rc, out, _err = self.uninstall(only_statusline=True)
+        self.assertEqual(rc, 0)
+        self.assertIn(install.UNINSTALL_INLINE_TAP, out)
+        self.assertEqual(_readb(self.settings), before)
+
+
+class TestEveryWrittenFormIsStillRestored(StatuslineCase):
+    """The other side of follow-up 50: nothing grid-fleet writes may stop being recognised.
+    Shell syntax INSIDE the quoted words is data, not something glued to the wrapper."""
+
+    ORIGINALS = (
+        None, "x", "a; b", ";", "a && b || c", "a | b > c 2>&1 &", "(a)", "`a` $(b) ${C}",
+        "# only a comment", "a #b", "echo 'q' \"d\" '\"'\"'", "line one\nline two",
+        "trailing newline\n", "a \\\nb", "back\\slash\\", "  padded  ", "café ☃",
+        "x;/synth/py /synth/grid-fleet tap --", "long " + "y; " * 30000,
+    )
+    PATHS = (
+        (PY, SCRIPT), ("/p y/python3", "/a b/bin/grid-fleet"),
+        ("/s;y#n/(th)/py'3", "/s&y|n/<th>/`$x`/grid-fleet"),
+        ("/synth/\"q\"/python3", "/synth/back\\slash/#h/grid-fleet"),
+    )
+
+    def test_recognised_and_recovered_exactly(self):
+        for python, script in self.PATHS:
+            for original in self.ORIGINALS:
+                command = install.tap_command(python, script, original)
+                with self.subTest(python=python, original=(original or "")[:40]):
+                    self.assertTrue(install.is_tap_command(command))
+                    self.assertEqual(install._original_from_tap(command), original)
+                    self.assertEqual(install._tap_script(command), script)
+
+    def test_surrounding_white_space_does_not_stop_a_restore(self):
+        # A restore drops nothing of anyone's here.
+        for original in (None, ORIGINAL):
+            command = "  %s \t\n" % install.tap_command(PY, SCRIPT, original)
+            self.assertTrue(install.is_tap_command(command))
+            self.assertEqual(install._original_from_tap(command), original)
+
+    def test_install_then_uninstall_is_byte_identical_for_awkward_originals(self):
+        for original in ("a; b # c", "echo 'q'\necho \"d\"", "x;" + install.tap_command(
+                PY, SCRIPT, None).replace("grid-fleet", "other-tool")):
+            with self.subTest(original=original):
+                before = self.write_settings(dict(SETTINGS, statusLine={
+                    "type": "command", "command": original}))
+                self.assertEqual(self.sl()[0], 0)
+                self.assertEqual(self.uninstall(only_statusline=True)[0], 0)
+                self.assertEqual(_readb(self.settings), before)
 
 
 if __name__ == "__main__":

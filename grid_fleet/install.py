@@ -577,8 +577,10 @@ def tap_command(python: str, script: str, original: Optional[str]) -> str:
     return "%s %s %s" % (base, " ".join(SHELL_ARGV), shlex.quote(original))
 
 
-def _tap_words(command: str) -> Optional[List[str]]:
-    """The words after `tap --` if `command` is a grid-fleet tap wrapper, else None."""
+def _head_words(command: str) -> Optional[List[str]]:
+    """The words after `tap --` if the second to fourth words of `command` are
+    `<grid-fleet> tap --`, else None. White-space splitting only: it says nothing about
+    what is glued to those words, so it must never decide a rewrite (see _tap_words)."""
     try:
         words = shlex.split(command)
     except ValueError:
@@ -586,6 +588,19 @@ def _tap_words(command: str) -> Optional[List[str]]:
     if len(words) >= 4 and os.path.basename(words[1]) == "grid-fleet" and words[2:4] == ["tap", "--"]:
         return words[4:]
     return None
+
+
+def _tap_words(command: str) -> Optional[List[str]]:
+    """The words after `tap --` if `command` IS a grid-fleet tap wrapper, else None.
+
+    A restore replaces the whole string, so the wrapper must be the whole of it: anything
+    stuck on (`x;<wrapper>`, `<wrapper>>log`) would be thrown away or folded into the
+    restored original, and `#<wrapper>` runs nothing at all. Operators, `#` and newlines
+    inside quotes are part of a word (the original lives there). White space around the
+    command is ignored.
+    """
+    body = command.strip(" \t\r\n")
+    return _head_words(body) if tapwatch.is_one_command(body) else None
 
 
 def is_tap_command(command: str) -> bool:
@@ -608,6 +623,16 @@ def _original_from_tap(command: str) -> Optional[str]:
     if rest[:2] == SHELL_ARGV and len(rest) == 3:
         return rest[2]
     raise InstallError("cannot tell what the original statusLine was from %r" % command)
+
+
+def _has_other_tap(command: str) -> bool:
+    """For a command that is_tap_command rejected: is there still a tap call in it? If so
+    it is neither wrapped again nor rewritten."""
+    if tapwatch.command_has_tap(command):
+        return True
+    # The presence check does not cut up over-long commands. One that starts like a
+    # wrapper is still counted, so that install never offers to wrap it a second time.
+    return len(command) > tapwatch.MAX_COMMAND_CHARS and _head_words(command) is not None
 
 
 # -- settings file I/O ---------------------------------------------------------------------
@@ -767,7 +792,7 @@ def plan_statusline_install(path: str, python: str, script: str) -> StatuslineEd
                     "`grid-fleet install --statusline`" % old_script)
         return StatuslineEdit("noop", "statusLine is already wrapped by grid-fleet; nothing "
                               "to change", path, raw, None, current, current, note, None)
-    if current is not None and tapwatch.command_has_tap(current):
+    if current is not None and _has_other_tap(current):
         # The call is written inside another command: wrapping again would run the tap
         # twice. This looser test only ever decides to change NOTHING; whatever rewrites
         # or restores a command keeps using the strict is_tap_command.
@@ -813,9 +838,9 @@ def plan_statusline_restore(path: str, saved: Optional[str]) -> StatuslineEdit:
         sl, current = None, None
     if current is None or not is_tap_command(current):
         # Still never rewritten (the strict recogniser decides that), but "not wrapped"
-        # would be wrong for a command the presence check sees the tap in.
+        # would be wrong for a command that has a tap call in it.
         message = ("statusLine is not wrapped by grid-fleet; nothing to restore"
-                   if current is None or not tapwatch.command_has_tap(current)
+                   if current is None or not _has_other_tap(current)
                    else UNINSTALL_INLINE_TAP)
         return StatuslineEdit("noop", message, path, raw, None, current, current, "", None)
     try:

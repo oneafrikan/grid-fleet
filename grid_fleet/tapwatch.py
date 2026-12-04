@@ -19,6 +19,7 @@ API:
 
     collect_warnings(config) -> list     fixed warning strings for the snapshot
     command_has_tap(command) -> bool     is a `grid-fleet tap --` call written in it?
+    is_one_command(command) -> bool      is it one shell command with nothing around it?
     probe(settings_path) -> PRESENT | MISSING | FAILED
     read_record(state_dir) -> Record
     is_watched(state_dir, path, saved_original) -> bool
@@ -158,6 +159,28 @@ def _tokens(command: str) -> list:
     return tokens
 
 
+def is_one_command(command: str) -> bool:
+    """True when a shell would read `command` as one command and nothing else: outside
+    quotes there is no operator, redirect, parenthesis, backquote or newline, no comment
+    and no line continuation. False too for text that cannot be cut up.
+
+    install asks this before treating a command as its own wrapper, because a rewrite
+    replaces the whole string. It cuts with the same pattern as _tokens, which cannot be
+    asked itself: it drops comments, and its result no longer tells `';'` from `;`.
+    """
+    in_word = False  # a `#` inside a word is ordinary text
+    pos = 0
+    while pos < len(command):
+        if not in_word and command[pos] == "#":
+            return False
+        match = _TOKEN.match(command, pos)
+        if match is None or match.lastgroup == "operator" or match.group() == "\\\n":
+            return False
+        in_word = match.lastgroup != "blank"
+        pos = match.end()
+    return True
+
+
 def _scan(command: str, depth: int) -> bool:
     try:
         words = _tokens(command)
@@ -177,8 +200,9 @@ def _scan(command: str, depth: int) -> bool:
 def command_has_tap(command: str) -> bool:
     """True when `grid-fleet tap --` is written in `command`, at the head or inline.
 
-    Looser than install's recogniser (wrapper at the head only), which stays the only thing
-    that may rewrite or restore a command. Scripts, files and variables are not followed.
+    Looser than install's recogniser (the command is the wrapper and nothing else), which
+    stays the only thing that may rewrite or restore a command. Scripts, files and
+    variables are not followed.
     The check is textual: comments are ignored, but a call that is only mentioned (after
     `echo`, after `||`, in a quoted message) counts all the same.
     Over-long commands answer False here; probe() reports those as FAILED.
