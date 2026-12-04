@@ -21,6 +21,7 @@ import unittest
 from grid_fleet import cli, install
 from grid_fleet import config as cfg
 
+from helpers import isolation
 from test_install import SYNTH_PATH, FakeRunner, InstallCase, _read, _readb
 
 HOSTILE_HUBS = ["-oProxyCommand=x", "a b", "a;b", "$(x)", "a/b", "a\nb", "", "`x`", "a'b"]
@@ -387,7 +388,10 @@ class TestRefuseWithoutHub(ConfigCase):
                               "bin", "grid-fleet")
         # PYTHONDONTWRITEBYTECODE: Apple's python otherwise writes its bytecode cache
         # under $HOME/Library/Caches, which would look like install writing into HOME.
-        env = {"HOME": self.home, "PATH": SYNTH_PATH, "PYTHONDONTWRITEBYTECODE": "1",
+        # SYNTH_PATH includes /usr/bin: the guard's stubs go first so a regression that did
+        # reach the scheduler would hit a refusing stub.
+        env = {"HOME": self.home, "PATH": isolation.STUB_DIR + os.pathsep + SYNTH_PATH,
+               "PYTHONDONTWRITEBYTECODE": "1",
                "GRID_FLEET_CONFIG": self.cfg_path, "GRID_FLEET_STATE_DIR": self.state,
                "GRID_FLEET_CLAUDE_DIR": os.path.join(self.work, "claude")}
         for argv in (["install", "--apply"], ["install", "--apply", "--interval", "300"]):
