@@ -23,7 +23,7 @@ from unittest import mock
 
 from helpers.claude_tree import SYNTH_CWD, SYNTH_SESSION_NAME
 
-from grid_fleet import limits
+from grid_fleet import hub, limits
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(REPO, "bin", "grid-fleet")
@@ -238,8 +238,8 @@ class TestSliceCapture(TapBase):
         self.tap(payload(five=(42.5, NOW + 100), seven=(18, NOW + 1000)))
         self.assertEqual(self.read(), {
             "schema": 1, "captured_at": NOW,
-            "five_hour": {"used_pct": 42.5, "resets_at": NOW + 100},
-            "seven_day": {"used_pct": 18, "resets_at": NOW + 1000},
+            "five_hour": {"used_pct": 42.5, "resets_at": NOW + 100, "captured_at": NOW},
+            "seven_day": {"used_pct": 18, "resets_at": NOW + 1000, "captured_at": NOW},
         })
 
     def test_file_mode_is_0600_and_dir_0700(self):
@@ -265,15 +265,17 @@ class TestSliceCapture(TapBase):
         self.tap(payload(five=(11.0, NOW + 100)), env=self.env(GRID_FLEET_NOW=str(NOW + 50)))
         body = self.read()
         self.assertEqual(body["five_hour"]["used_pct"], 11.0)
-        self.assertEqual(body["seven_day"], {"used_pct": 20.0, "resets_at": NOW + 5000})
-        # Known limitation, pinned: the single file-level captured_at moves to the new write.
+        self.assertEqual(body["seven_day"], {"used_pct": 20.0, "resets_at": NOW + 5000,
+                                             "captured_at": NOW})
+        # The file-level time is the newest window's; the carried one keeps its own.
         self.assertEqual(body["captured_at"], NOW + 50)
 
     def test_absent_window_keeps_previous_other_direction(self):
         self.tap(payload(five=(10.0, NOW + 5000), seven=(20.0, NOW + 9000)))
         self.tap(payload(seven=(21.0, NOW + 9000)))
         body = self.read()
-        self.assertEqual(body["five_hour"], {"used_pct": 10.0, "resets_at": NOW + 5000})
+        self.assertEqual(body["five_hour"], {"used_pct": 10.0, "resets_at": NOW + 5000,
+                                             "captured_at": NOW})
         self.assertEqual(body["seven_day"]["used_pct"], 21.0)
 
     def test_expired_window_is_not_carried_forward(self):
@@ -292,7 +294,8 @@ class TestSliceCapture(TapBase):
     def test_new_value_replaces_old_even_if_old_is_still_future(self):
         self.tap(payload(five=(10.0, NOW + 100)))
         self.tap(payload(five=(55.0, NOW + 200)))
-        self.assertEqual(self.read()["five_hour"], {"used_pct": 55.0, "resets_at": NOW + 200})
+        self.assertEqual(self.read()["five_hour"], {"used_pct": 55.0, "resets_at": NOW + 200,
+                                                    "captured_at": NOW})
 
     def test_no_rate_limits_creates_nothing(self):
         # Scenario: Fresh session
@@ -345,6 +348,131 @@ class TestSliceCapture(TapBase):
         body = self.read()  # raises if not complete valid JSON
         self.assertIn(body["five_hour"]["used_pct"], (10.0, 11.0))
         self.assertEqual(self.state_listing(), ["limits.json"])
+
+
+class TestStalePayloads(TapBase):
+    """"Stale payloads do not replace stored figures": a lower figure for the same reset time,
+    or an already expired window, must not overwrite what is stored. All numbers synthetic."""
+
+    WEEK = NOW + 500000  # one weekly reset time shared by the payloads below
+
+    def at(self, when):
+        return self.env(GRID_FLEET_NOW=str(when))
+
+    def put_file(self, body):
+        os.makedirs(self.state, exist_ok=True)
+        with open(self.limits_file, "w") as fh:
+            json.dump(body, fh)
+
+    def window(self, pct, resets, captured):
+        return {"used_pct": pct, "resets_at": resets, "captured_at": captured}
+
+    def test_observed_case_13_then_6_two_seconds_later(self):
+        # The observed fault on one host: same reset time, 13% then 6% two seconds apart.
+        self.tap(payload(seven=(13, self.WEEK)), env=self.at(NOW))
+        self.tap(payload(seven=(6, self.WEEK)), env=self.at(NOW + 2))
+        self.assertEqual(self.read(), {"schema": 1, "captured_at": NOW,
+                                       "seven_day": self.window(13, self.WEEK, NOW)})
+
+    def test_higher_figure_is_stored_with_now(self):
+        self.tap(payload(seven=(13, self.WEEK)), env=self.at(NOW))
+        self.tap(payload(seven=(14, self.WEEK)), env=self.at(NOW + 2))
+        self.assertEqual(self.read()["seven_day"], self.window(14, self.WEEK, NOW + 2))
+
+    def test_equal_figure_refreshes_the_capture_time(self):
+        self.tap(payload(seven=(13, self.WEEK)), env=self.at(NOW))
+        self.tap(payload(seven=(13, self.WEEK)), env=self.at(NOW + 90))
+        self.assertEqual(self.read()["seven_day"], self.window(13, self.WEEK, NOW + 90))
+
+    def test_windows_are_judged_separately(self):
+        self.tap(payload(five=(40, NOW + 9000), seven=(13, self.WEEK)), env=self.at(NOW))
+        self.tap(payload(five=(30, NOW + 9000), seven=(14, self.WEEK)), env=self.at(NOW + 10))
+        self.assertEqual(self.read(), {"schema": 1, "captured_at": NOW + 10,
+                                       "five_hour": self.window(40, NOW + 9000, NOW),
+                                       "seven_day": self.window(14, self.WEEK, NOW + 10)})
+
+    def test_new_reset_time_stores_a_lower_figure(self):
+        # Later and earlier reset times alike: the payload is the newest capture.
+        for new_reset in (self.WEEK + 1000, self.WEEK - 1000):
+            self.put_file({"schema": 1, "captured_at": NOW,
+                           "seven_day": self.window(80, self.WEEK, NOW)})
+            self.tap(payload(seven=(2, new_reset)), env=self.at(NOW + 5))
+            self.assertEqual(self.read()["seven_day"], self.window(2, new_reset, NOW + 5))
+
+    def test_expired_payload_window_does_not_replace_an_unexpired_one(self):
+        for expired in (NOW - 10, NOW + 5):  # long past, and resetting exactly now
+            self.put_file({"schema": 1, "captured_at": NOW,
+                           "five_hour": self.window(10, NOW + 9000, NOW)})
+            self.tap(payload(five=(90, expired)), env=self.at(NOW + 5))
+            self.assertEqual(self.read()["five_hour"], self.window(10, NOW + 9000, NOW), expired)
+
+    def test_expired_payload_window_replaces_an_expired_one(self):
+        self.put_file({"schema": 1, "captured_at": NOW - 900,
+                       "five_hour": self.window(10, NOW - 500, NOW - 900)})
+        self.tap(payload(five=(20, NOW - 100)), env=self.at(NOW))
+        self.assertEqual(self.read()["five_hour"], self.window(20, NOW - 100, NOW))
+
+    def test_older_file_without_window_times_keeps_its_figure_and_time(self):
+        self.put_file({"schema": 1, "captured_at": NOW - 100,
+                       "seven_day": {"used_pct": 13, "resets_at": self.WEEK}})
+        self.tap(payload(seven=(6, self.WEEK)), env=self.at(NOW))
+        self.assertEqual(self.read(), {"schema": 1, "captured_at": NOW - 100,
+                                       "seven_day": self.window(13, self.WEEK, NOW - 100)})
+
+    def test_unusable_stored_window_time_takes_the_file_time(self):
+        for bad in ("soon", True, None, [], float("nan"), 10 ** 400):
+            self.put_file({"schema": 1, "captured_at": NOW - 100,
+                           "seven_day": self.window(13, self.WEEK, bad)})
+            self.tap(payload(seven=(6, self.WEEK)), env=self.at(NOW))
+            self.assertEqual(self.read()["seven_day"], self.window(13, self.WEEK, NOW - 100), repr(bad))
+
+    def test_clock_stepped_back_cuts_a_kept_time_to_now(self):
+        self.put_file({"schema": 1, "captured_at": NOW + 5000,
+                       "seven_day": self.window(13, self.WEEK, NOW + 5000)})
+        self.tap(payload(seven=(6, self.WEEK)), env=self.at(NOW))
+        self.assertEqual(self.read(), {"schema": 1, "captured_at": NOW,
+                                       "seven_day": self.window(13, self.WEEK, NOW)})
+
+    def test_carried_window_keeps_its_own_time(self):
+        self.tap(payload(five=(10, NOW + 9000), seven=(13, self.WEEK)), env=self.at(NOW))
+        self.tap(payload(five=(11, NOW + 9000)), env=self.at(NOW + 50))
+        self.assertEqual(self.read(), {"schema": 1, "captured_at": NOW + 50,
+                                       "five_hour": self.window(11, NOW + 9000, NOW + 50),
+                                       "seven_day": self.window(13, self.WEEK, NOW)})
+
+    def test_capture_time_in_the_payload_is_ignored(self):
+        # The time is the host clock's; a payload field of the same name is not part of the slice.
+        data = json.dumps({"rate_limits": {"seven_day": {
+            "used_percentage": 5, "resets_at": self.WEEK, "captured_at": 1}}}).encode()
+        self.tap(data, env=self.at(NOW))
+        self.assertEqual(self.read()["seven_day"], self.window(5, self.WEEK, NOW))
+
+
+class TestTapToHub(TapBase):
+    """The observed fault across two hosts: real tap and reader on each, then the hub's choice."""
+
+    WEEK = NOW + 500000
+
+    def host(self, name, pct, when):
+        """One host with its own state dir: tap one payload, return its hub entry."""
+        env = self.env(GRID_FLEET_STATE_DIR=os.path.join(self.work, name), GRID_FLEET_NOW=str(when))
+        self.tap(payload(seven=(pct, self.WEEK)), env=env, command=["true"])
+        from grid_fleet import config as cfg
+        section = limits.read_limits(cfg.load_config(env))
+        return hub.Entry(name=name, mtime=when,
+                         snapshot={"schema": 1, "account": "default", "limits": section})
+
+    def test_observed_case_across_two_hosts(self):
+        # 13% on one host, 6% on another two seconds later, same weekly reset time.
+        entries = [self.host("alpha", 13, NOW), self.host("beta", 6, NOW + 2)]
+        w = hub.build_limits(entries, NOW + 2)[0].seven_day
+        self.assertEqual((w.pct, w.age_s, w.resets_at), (13.0, 2, self.WEEK))
+
+    def test_a_kept_figure_reaches_the_hub_with_its_own_age(self):
+        self.host("alpha", 13, NOW)
+        entry = self.host("alpha", 6, NOW + 600)  # stale redraw on the same host
+        w = hub.build_limits([entry], NOW + 600)[0].seven_day
+        self.assertEqual((w.pct, w.age_s), (13.0, 600))
 
 
 class TestOrderingAndSignals(TapBase):
@@ -543,7 +671,8 @@ class TestHostileNumbers(TapBase):
         self.tap(data)
         body = self.read()
         self.assertNotIn("five_hour", body)
-        self.assertEqual(body["seven_day"], {"used_pct": 18.0, "resets_at": NOW + 1000})
+        self.assertEqual(body["seven_day"], {"used_pct": 18.0, "resets_at": NOW + 1000,
+                                             "captured_at": NOW})
 
     def test_huge_resets_at_is_rejected_too(self):
         self.tap(payload(five=(1.0, self.HUGE), seven=(18.0, NOW + 1000)))
@@ -579,7 +708,7 @@ class TestPrivacy(TapBase):
             self.assertNotIn(secret, text)
         self.assertEqual(set(self.read()), {"schema", "captured_at", "five_hour", "seven_day"})
         for win in ("five_hour", "seven_day"):
-            self.assertEqual(set(self.read()[win]), {"used_pct", "resets_at"})
+            self.assertEqual(set(self.read()[win]), {"used_pct", "resets_at", "captured_at"})
 
     def test_unknown_top_level_and_rate_limits_fields_are_dropped(self):
         data = json.dumps({
@@ -605,12 +734,22 @@ class TestReader(TapBase):
         self.tap(payload(five=(42.0, NOW + 100), seven=(18.0, NOW + 1000)))
         self.assertEqual(limits.read_limits(self.config()), {
             "captured_at": NOW,
-            "five_hour": {"used_pct": 42.0, "resets_at": NOW + 100},
-            "seven_day": {"used_pct": 18.0, "resets_at": NOW + 1000},
+            "five_hour": {"used_pct": 42.0, "resets_at": NOW + 100, "captured_at": NOW},
+            "seven_day": {"used_pct": 18.0, "resets_at": NOW + 1000, "captured_at": NOW},
         })
 
     def test_absent_file_is_none(self):
         self.assertIsNone(limits.read_limits(self.config()))
+
+    def test_unusable_window_time_is_omitted_and_the_window_kept(self):
+        os.makedirs(self.state)
+        for bad in ("soon", True, None, {}, float("nan"), float("inf"), 10 ** 400):
+            with open(self.limits_file, "w") as fh:
+                json.dump({"schema": 1, "captured_at": NOW,
+                           "seven_day": {"used_pct": 2, "resets_at": NOW + 9, "captured_at": bad}}, fh)
+            self.assertEqual(limits.read_limits(self.config()),
+                             {"captured_at": NOW, "seven_day": {"used_pct": 2, "resets_at": NOW + 9}},
+                             repr(bad))
 
     def test_nan_and_infinity_tokens_are_rejected(self):
         # F5b: json.load accepts the non-standard tokens NaN / Infinity / -Infinity. They

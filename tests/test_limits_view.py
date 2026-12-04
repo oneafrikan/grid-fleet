@@ -70,9 +70,9 @@ class LimitsCase(unittest.TestCase):
 
 
 class TestAggregation(LimitsCase):
-    def test_three_hosts_one_account_latest_capture_wins(self):
-        self.put("alpha", limits=both(30.0, 10.0, captured_at=NOW - 3000))
-        self.put("beta", limits=both(55.0, 20.0, captured_at=NOW - 120))  # the latest
+    def test_three_hosts_one_account_highest_figure_wins(self):
+        self.put("alpha", limits=both(30.0, 10.0, captured_at=NOW - 30))  # latest, not highest
+        self.put("beta", limits=both(55.0, 20.0, captured_at=NOW - 120))  # the highest
         self.put("gamma", limits=both(48.0, 15.0, captured_at=NOW - 600))
         s = self.hubstate()
         self.assertEqual(len(s.limits), 1)
@@ -140,12 +140,13 @@ class TestAggregation(LimitsCase):
         self.assertEqual((b.five_hour.pct, b.seven_day.pct), (95.0, 90.0))
         self.assertEqual((b.five_hour.age_s, b.seven_day.age_s), (30, 30))
 
-    def test_fresh_host_with_a_newer_capture_still_beats_a_stale_one(self):
-        # Staleness is irrelevant to the contest: only captured_at decides.
+    def test_stale_hosts_older_higher_figure_beats_a_fresh_hosts_newer_one(self):
+        # Staleness is irrelevant to the contest: same reset times, so the highest wins.
         self.put("alpha", limits=both(30.0, 10.0, captured_at=NOW - 30))
         self.put("beta", age_s=41 * 60, limits=both(95.0, 90.0, captured_at=NOW - 900))
         b = self.block()
-        self.assertEqual((b.five_hour.pct, b.seven_day.pct), (30.0, 10.0))
+        self.assertEqual((b.five_hour.pct, b.seven_day.pct), (95.0, 90.0))
+        self.assertEqual((b.five_hour.age_s, b.seven_day.age_s), (900, 900))
 
     def test_stale_host_can_supply_one_window_while_a_fresh_host_supplies_the_other(self):
         self.put("alpha", limits=make_limits(NOW - 60, limit_window(70.0, FIVE_RESET)))
@@ -237,6 +238,107 @@ class TestAggregation(LimitsCase):
         write_inbox_file(self.state_dir, "alpha.json", snap, NOW - 180)
         self.put("beta", account=7, limits=both())
         self.assertEqual([b.account for b in self.hubstate().limits], ["default"])
+
+
+class TestHighestFigure(LimitsCase):
+    """Per window and account: unexpired beats expired, the newest capture picks the reset
+    time, the highest percentage for that reset time is shown with its own age."""
+
+    def week(self, host, pct, captured, resets=SEVEN_RESET, own=None, **kw):
+        self.put(host, limits=make_limits(captured, None, limit_window(pct, resets, own)), **kw)
+
+    def seven(self):
+        w = self.block().seven_day
+        return (w.pct, w.age_s, w.resets_at)
+
+    def test_observed_case_the_lower_capture_is_two_seconds_newer(self):
+        self.week("alpha", 13, NOW - 2)
+        self.week("beta", 6, NOW)
+        self.assertEqual(self.seven(), (13.0, 2, SEVEN_RESET))
+        self.assertIn("13%", self.row("7d"))
+
+    def test_observed_case_in_the_order_it_was_seen(self):
+        self.week("alpha", 6, NOW - 2)
+        self.week("beta", 13, NOW)
+        self.assertEqual(self.seven(), (13.0, 0, SEVEN_RESET))
+
+    def test_same_figure_from_several_hosts_shows_the_most_recent_age(self):
+        self.week("alpha", 13, NOW - 900)
+        self.week("beta", 13, NOW - 60)
+        self.week("gamma", 6, NOW - 1)
+        self.assertEqual(self.seven(), (13.0, 60, SEVEN_RESET))
+
+    def test_newest_capture_picks_the_reset_time_even_if_lower(self):
+        # Both directions: neither the later nor the earlier reset time has a say.
+        for other in (SEVEN_RESET + 3600, SEVEN_RESET - 3600):
+            self.week("alpha", 90, NOW - 900, resets=other)
+            self.week("beta", 5, NOW - 60)
+            self.assertEqual(self.seven(), (5.0, 60, SEVEN_RESET), other)
+
+    def test_newer_expired_capture_does_not_hide_an_unexpired_figure(self):
+        self.week("alpha", 13, NOW - 900)
+        self.week("beta", 90, NOW - 1, resets=NOW - 10)
+        self.assertEqual(self.seven(), (13.0, 900, SEVEN_RESET))
+        self.assertFalse(self.block().seven_day.expired)
+
+    def test_all_captures_expired_is_unknown(self):
+        self.week("alpha", 13, NOW - 900, resets=NOW - 10)
+        self.week("beta", 90, NOW - 1, resets=NOW)
+        w = self.block().seven_day
+        self.assertEqual((w.pct, w.expired), (None, True))
+
+    def test_windows_are_judged_separately_with_their_own_ages(self):
+        self.put("alpha", limits=make_limits(NOW - 10, limit_window(70, FIVE_RESET),
+                                             limit_window(10, SEVEN_RESET)))
+        self.put("beta", limits=make_limits(NOW - 600, limit_window(20, FIVE_RESET),
+                                            limit_window(33, SEVEN_RESET)))
+        b = self.block()
+        self.assertEqual((b.five_hour.pct, b.five_hour.age_s), (70.0, 10))
+        self.assertEqual((b.seven_day.pct, b.seven_day.age_s), (33.0, 600))
+
+    def test_accounts_do_not_affect_each_other(self):
+        self.week("alpha", 90, NOW - 900, account="team-a")
+        self.week("beta", 5, NOW - 60, account="team-b")
+        self.assertEqual([b.seven_day.pct for b in self.hubstate().limits], [90.0, 5.0])
+
+    def test_window_capture_time_gives_the_age(self):
+        self.week("alpha", 13, NOW - 10, own=NOW - 900)
+        self.assertEqual(self.seven(), (13.0, 900, SEVEN_RESET))
+
+    def test_window_capture_time_decides_which_reset_time_is_newest(self):
+        # alpha's file is newer, but its 7d figure is old: it was kept or carried.
+        self.week("alpha", 80, NOW - 5, resets=SEVEN_RESET + 3600, own=NOW - 900)
+        self.week("beta", 5, NOW - 60)
+        self.assertEqual(self.seven(), (5.0, 60, SEVEN_RESET))
+
+    def test_snapshots_with_and_without_window_times_mix(self):
+        self.week("alpha", 13, NOW - 5, own=NOW - 300)  # new spoke
+        self.week("beta", 6, NOW - 2)                   # older spoke
+        self.assertEqual(self.seven(), (13.0, 300, SEVEN_RESET))
+
+    def test_future_dated_window_is_ignored_and_the_other_window_stays(self):
+        self.put("alpha", limits=make_limits(
+            NOW - 10, limit_window(42, FIVE_RESET, NOW - 10),
+            limit_window(99, SEVEN_RESET, NOW + hub.MAX_CAPTURE_SKEW_S + 1)))
+        self.week("beta", 13, NOW - 60)
+        b = self.block()
+        self.assertEqual(b.five_hour.pct, 42.0)
+        self.assertEqual(self.seven(), (13.0, 60, SEVEN_RESET))
+
+    def test_window_time_within_the_skew_allowance_is_used(self):
+        self.week("alpha", 13, NOW - 10, own=NOW + hub.MAX_CAPTURE_SKEW_S)
+        self.assertEqual(self.seven(), (13.0, 0, SEVEN_RESET))
+
+    def test_hostile_window_time_neither_crashes_nor_wins(self):
+        # The hostile host reports an older reset time with a high figure. Whatever it puts in
+        # the window's captured_at, the honest newer capture still picks the reset time.
+        for bad in ("soon", True, -5, 0, [], {}, float("nan"), float("inf"), float("-inf"),
+                    10 ** 12, 10 ** 400, 1e308):
+            self.put("alpha", limits={"captured_at": NOW - 600, "seven_day": {
+                "used_pct": 99, "resets_at": SEVEN_RESET + 3600, "captured_at": bad}})
+            self.week("beta", 13, NOW - 60)
+            self.assertEqual(self.seven(), (13.0, 60, SEVEN_RESET), repr(bad))
+            self.assertIn("hosts fresh", "\n".join(self.text()))
 
 
 class TestHostileLimits(LimitsCase):
