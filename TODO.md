@@ -71,20 +71,25 @@ Pass: the line is seen on the hub, and is seen to clear. Run after 6.1 is GO and
 Before you start:
 
 - Pick a spoke with the timer installed and a plain tap: `statusLine.command` starts with `<python> <clone>/bin/grid-fleet tap --`. Do NOT use a machine where the tap is hidden in a wrapper script.
-- Set the paths for this shell (adjust if you use other locations):
-  - `S="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`
-  - `C="${XDG_CONFIG_HOME:-$HOME/.config}/grid-fleet/config.json"`
-  - `D="${XDG_STATE_HOME:-$HOME/.local/state}/grid-fleet"`
+- Run every command from the clone: `cd <clone>` (for example `cd ~/.grid-fleet`).
+- Set the paths for this shell:
+  - `S="${GRID_FLEET_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}/settings.json"`
+  - `C="${GRID_FLEET_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/grid-fleet/config.json}"`
+  - `D="${GRID_FLEET_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/grid-fleet}"`
+- `ls "$S".6-2-backup-*`: should find nothing. A file there is left from an unfinished run: restore from the oldest one first (step h, with `SB` and `CB` set to that run's files).
 - On macOS use `/usr/bin/python3` for every `bin/grid-fleet` command below.
 - `settings.json` can hold secrets: the backups made here do too. Delete them at the end.
 
-a. Upgrade the clone on the spoke and on the hub (`git -C ~/.grid-fleet pull`). No re-install, new dependency or config change.
+a. Upgrade the clone on the spoke and on the hub (`git pull` in each). No re-install, new dependency or config change.
+   - Quit (`q`) and restart any `grid-fleet view` that is already running: it keeps running the old code.
    - First tick after the upgrade writes `$D/statusline-taps.json`. It may warn on any host whose tap is already gone.
 b. Wait one tick (`interval_s`, default 600 s).
    - `cat "$D/statusline-taps.json"`: lists `$S`.
    - `grep -c 'statusLine tap' "$D/snapshot.json"`: prints `0`.
    - Hub, `grid-fleet view`: the host is fresh, with no `statusLine tap missing` line.
-c. Back up both files: `cp -p "$S" "$S.6-2-backup"` and `cp -p "$C" "$C.6-2-backup"`.
+c. Back up both files under names that a repeat run cannot overwrite:
+   - `T=$(date -u +%Y%m%dT%H%M%SZ); SB="$S.6-2-backup-$T"; CB="$C.6-2-backup-$T"`
+   - `cp -p "$S" "$SB" && cp -p "$C" "$CB" && ls "$SB" "$CB"`
 d. Manual edit: open `$S` in an editor and change ONLY the value of `statusLine.command` to `echo tap-test`. Save.
    - `python3 -m json.tool "$S" > /dev/null && echo valid`: prints `valid`.
 e. Wait one tick. Do not run anything by hand.
@@ -95,14 +100,22 @@ f. `bin/grid-fleet install --statusline`: the diff shows before `echo tap-test`,
 g. Wait one tick.
    - `grep -c 'statusLine tap' "$D/snapshot.json"`: prints `0`.
    - Hub: the line is gone.
-h. Restore (step f wrapped the test command, and saved it in the config as `statusline_original`):
-   - `diff "$S.6-2-backup" "$S"`. If `statusLine.command` is the only difference: `cp -p "$S.6-2-backup" "$S"`. If anything else changed meanwhile, copy only the `statusLine.command` value from the backup by hand.
-   - `diff "$C.6-2-backup" "$C"`. If `statusline_original` is the only difference: `cp -p "$C.6-2-backup" "$C"`. Otherwise restore only that key by hand.
-   - `bin/grid-fleet install --statusline`: reports `already wrapped` and asks nothing.
-i. Wait one tick: no `statusLine tap` warning, no line on the hub.
-j. Delete `"$S.6-2-backup"`, `"$C.6-2-backup"` and the `settings.json.grid-fleet-backup-<time>` file step f made.
+h. Restore (step f, if you ran it, wrapped the test command and saved it in the config as `statusline_original`):
+   - `diff "$SB" "$S"`. No output: nothing to copy. If `statusLine.command` is the only difference: `cp -p "$SB" "$S"`. If anything else changed meanwhile, copy only the `statusLine.command` value from the backup by hand.
+   - `diff "$CB" "$C"`. No output: nothing to copy. If `statusline_original` is the only difference: `cp -p "$CB" "$C"`. Otherwise restore only that key by hand.
+   - `bin/grid-fleet install --statusline`: reports `already wrapped` and asks nothing. If it shows a diff instead, answer `n`: `$S` is not restored yet.
+   - `date +%s`: note the number.
+i. Wait for a snapshot taken after the restore, so that an old one from step g cannot pass:
+   - `python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["collected_at"])' "$D/snapshot.json"`: repeat until it is larger than the number noted in h.
+   - Then `grep -c 'statusLine tap' "$D/snapshot.json"` prints `0`, and the hub shows no line.
+j. Once `$S` and `$C` are confirmed restored, delete `"$SB"`, `"$CB"` and, if you ran f, the `settings.json.grid-fleet-backup-<time>` file whose path f printed.
 
-If anything differs from the expected line: do step h, then record what you saw. Report the result; tick 6.2 in the change's `tasks.md` only if both observations (e and g) happened.
+If anything differs from an expected line:
+
+- Before step c: stop and record what you saw. Only the upgrade has happened, so there is nothing to restore or delete.
+- From step c on: do h, i and j (restore, check, remove the backups), then record what you saw. Keep the backups only for as long as the restore is not confirmed.
+
+Report the result; tick 6.2 in the change's `tasks.md` only if both observations (e and g) happened.
 
 ## 8.5 runbook (HUMAN, done 2026-11-05; kept for onboarding new machines)
 
