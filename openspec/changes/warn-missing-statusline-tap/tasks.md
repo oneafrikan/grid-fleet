@@ -44,5 +44,5 @@ Files: `README.md`, `CLAUDE.md`. Acceptance: docs match the built behaviour. Nee
 
 Files: none (reports only). Acceptance: both gates pass. Needs groups 2-5. Verify: the command above plus the checks below.
 
-- [ ] 6.1 Security review of the new settings read, warnings and record file; pass: GO with no path or command text reachable from a snapshot
+- [x] 6.1 Security review of the new settings read, warnings and record file; pass: GO with no path or command text reachable from a snapshot (round 2: PASS, no Critical/High/Medium)
 - [ ] 6.2 HUMAN: on a real machine, upgrade, replace the tap with a harmless command, wait one tick and check the hub shows the line; restore with `install --statusline` and check it clears; pass: both observed

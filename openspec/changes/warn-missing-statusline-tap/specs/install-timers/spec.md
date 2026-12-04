@@ -69,4 +69,3 @@ When `install --statusline`, `--uninstall` or `--statusline --uninstall` needs t
 #### Scenario: Unwritable when stopping a watch
 - **WHEN** a confirmed uninstall has nothing to restore and cannot remove the file from the record
 - **THEN** it exits non-zero with the fixed error and the settings file and config are byte-identical
-
